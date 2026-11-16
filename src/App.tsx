@@ -17,6 +17,7 @@ import { ScenarioBuilder } from './pages/ScenarioBuilder';
 import { Settings } from './pages/Settings';
 import { SuiteDetail } from './pages/SuiteDetail';
 import { Suites } from './pages/Suites';
+import { TestPack } from './pages/TestPack';
 import { DemoProvider } from './state/DemoStore';
 import { ToastProvider } from './state/ToastProvider';
 
@@ -51,6 +52,7 @@ export default function App() {
               <Route path="scenarios/new" element={<ScenarioBuilder />} />
               <Route path="runs" element={<Runs />} />
               <Route path="runs/:runId" element={<RunDetail />} />
+              <Route path="test-pack" element={<TestPack />} />
               <Route path="reports" element={<Reports />} />
               <Route path="docs" element={<Docs />} />
               <Route path="settings" element={<Settings />} />

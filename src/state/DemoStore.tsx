@@ -13,7 +13,7 @@ import {
   PROJECT_TEMPLATES,
   createInitialState,
 } from '../data/fixtures';
-import { prepareDemoRun } from '../lib/engine';
+import { DEMO_RUN_PROVENANCE, prepareDemoRun } from '../lib/engine';
 import type {
   DemoState,
   ImportedInventory,
@@ -96,9 +96,12 @@ function normalizeState(value: unknown): DemoState | null {
     return rerun ? { ...scenario, actual: rerun.actual, evidence: rerun.evidence } : scenario;
   });
 
-  const runs = (candidate.runs as Run[]).map((run) =>
-    run.status === 'running' ? { ...run, status: 'complete' as const } : run,
-  );
+  const runs = (candidate.runs as Run[]).map((run) => ({
+    ...run,
+    status: run.status === 'running' ? ('complete' as const) : run.status,
+    executionMode: run.executionMode ?? 'demo-simulation',
+    provenance: run.provenance ?? DEMO_RUN_PROVENANCE,
+  }));
 
   return {
     projects,
@@ -252,6 +255,8 @@ export function DemoProvider({ children }: { children: ReactNode }) {
         policyCount: table.policies.length,
         rlsEnabled: table.rls === 'enabled',
         rlsState: table.rls,
+        columnsComplete: table.columnsComplete,
+        primaryKey: [...table.primaryKey],
         note: !table.definedInFiles
           ? 'Referenced by a policy, but no CREATE TABLE was found in the supplied files.'
           : table.rls === 'enabled'

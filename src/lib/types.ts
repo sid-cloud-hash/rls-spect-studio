@@ -47,6 +47,8 @@ export interface TableDefinition {
   note?: string;
   schema?: string;
   rlsState?: ImportedRlsState;
+  columnsComplete?: boolean;
+  primaryKey?: string[];
 }
 
 export interface Project {
@@ -99,6 +101,14 @@ export interface ScenarioResult {
   flagged: boolean;
 }
 
+export type RunExecutionMode = 'demo-simulation';
+
+export interface RunProvenance {
+  origin: 'deterministic-demo-simulator';
+  description: string;
+  databaseContacted: boolean;
+}
+
 export interface Run {
   id: string;
   projectId: string;
@@ -108,6 +118,8 @@ export interface Run {
   durationMs: number;
   results: ScenarioResult[];
   note: string;
+  executionMode: RunExecutionMode;
+  provenance: RunProvenance;
 }
 
 export interface Settings {
@@ -148,6 +160,16 @@ export interface SourceLocation {
 export interface ImportedColumn {
   name: string;
   type: string;
+  nullable: boolean;
+  hasDefault: boolean;
+  generated: boolean;
+}
+
+export interface ImportedForeignKey {
+  columns: string[];
+  referencedSchema: string;
+  referencedTable: string;
+  referencedColumns: string[];
 }
 
 export interface ImportedPolicyEvent {
@@ -178,6 +200,9 @@ export interface ImportedTable {
   name: string;
   displayName: string;
   columns: ImportedColumn[];
+  columnsComplete: boolean;
+  primaryKey: string[];
+  foreignKeys: ImportedForeignKey[];
   rls: ImportedRlsState;
   rlsLocations: SourceLocation[];
   definedInFiles: boolean;
@@ -201,7 +226,7 @@ export interface ImportedFileInfo {
 }
 
 export interface ImportedInventory {
-  version: 1;
+  version: 2;
   importedAt: string;
   files: ImportedFileInfo[];
   tables: ImportedTable[];

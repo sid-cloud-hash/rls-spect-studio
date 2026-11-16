@@ -102,6 +102,7 @@ export function RunDetail() {
         meta={
           <>
             <DemoTag />
+            <span className="chip chip--muted mono">mode: {run.executionMode}</span>
             {suite ? (
               <Link to={`/app/suites/${suite.id}`} className="quiet-link">
                 {suite.name}
@@ -144,9 +145,12 @@ export function RunDetail() {
       <div className="callout callout--quiet">
         <Icon name="info" size={18} />
         <p>
-          <strong>This is a demo run.</strong> It executes no SQL, sends no network requests and
-          never reads a Supabase project. Outcomes are seeded deterministically from fictional
-          scenario IDs so the same inputs remain reproducible.
+          <strong>
+            Execution mode: <span className="mono">{run.executionMode}</span>.
+          </strong>{' '}
+          {run.provenance.description} Outcomes are seeded deterministically from fictional
+          scenario IDs so the same inputs remain reproducible. This is simulated evidence only, not
+          pgTAP or database output.
         </p>
       </div>
 

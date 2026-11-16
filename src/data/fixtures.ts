@@ -1,4 +1,5 @@
 import { toScenarioResult } from '../lib/classify';
+import { DEMO_RUN_PROVENANCE } from '../lib/engine';
 import type {
   DemoState,
   Identity,
@@ -991,6 +992,8 @@ function buildRun(
     durationMs,
     results,
     note: 'DEMO — simulated policy observations generated from local fixtures.',
+    executionMode: 'demo-simulation',
+    provenance: DEMO_RUN_PROVENANCE,
   };
 }
 

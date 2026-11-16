@@ -1,6 +1,7 @@
 import { splitSqlStatements, tokenizeStatement, type SqlStatement, type SqlToken } from './sql/tokenize';
 import type {
   ImportedColumn,
+  ImportedForeignKey,
   ImportedInventory,
   ImportedPolicy,
   ImportedPolicyCommand,
@@ -121,11 +122,200 @@ interface MutableTable {
   name: string;
   displayName: string;
   columns: ImportedColumn[];
+  columnsComplete: boolean;
+  primaryKey: string[];
+  foreignKeys: ImportedForeignKey[];
   rls: ImportedRlsState;
   rlsLocations: SourceLocation[];
   definedInFiles: boolean;
   policies: Map<string, ImportedPolicy>;
   locations: SourceLocation[];
+}
+
+const SERIAL_TYPES = new Set(['smallserial', 'serial', 'bigserial', 'serial2', 'serial4', 'serial8']);
+
+function readIdentifierList(
+  tokens: SqlToken[],
+  openIndex: number,
+): { names: string[]; next: number } | null {
+  if (!isPunct(tokens[openIndex], '(')) return null;
+  const close = findClosingParen(tokens, openIndex);
+  if (close === -1) return null;
+  const names: string[] = [];
+  for (let index = openIndex + 1; index < close; index += 1) {
+    const token = tokens[index];
+    if (token.kind === 'word' || token.kind === 'identifier') names.push(normalizeName(token));
+  }
+  return names.length > 0 ? { names, next: close + 1 } : null;
+}
+
+function readForeignKey(
+  tokens: SqlToken[],
+  columnIndex: number,
+  columns: string[],
+): { foreignKey: ImportedForeignKey; next: number } | null {
+  if (!isWord(tokens[columnIndex], 'REFERENCES')) return null;
+  const qualified = readQualifiedName(tokens, columnIndex + 1);
+  if (!qualified) return null;
+  const referenced = readIdentifierList(tokens, qualified.next);
+  if (!referenced) return null;
+  return {
+    foreignKey: {
+      columns,
+      referencedSchema: qualified.schema,
+      referencedTable: qualified.name,
+      referencedColumns: referenced.names,
+    },
+    next: referenced.next,
+  };
+}
+
+function readTableConstraint(
+  item: SqlToken[],
+): { primaryKey?: string[]; foreignKey?: ImportedForeignKey } | null {
+  let index = 0;
+  if (isWord(item[index], 'CONSTRAINT')) index += 2;
+  if (isWord(item[index], 'PRIMARY') && isWord(item[index + 1], 'KEY')) {
+    const list = readIdentifierList(item, index + 2);
+    return list ? { primaryKey: list.names } : null;
+  }
+  if (isWord(item[index], 'FOREIGN') && isWord(item[index + 1], 'KEY')) {
+    const columns = readIdentifierList(item, index + 2);
+    if (!columns) return null;
+    const foreign = readForeignKey(item, columns.next, columns.names);
+    return foreign ? { foreignKey: foreign.foreignKey } : null;
+  }
+  return null;
+}
+
+interface ParsedColumnDefinition {
+  column: ImportedColumn;
+  primaryKey: string[];
+  foreignKey?: ImportedForeignKey;
+}
+
+function parseColumnDefinition(
+  item: SqlToken[],
+  source: string,
+): ParsedColumnDefinition | null {
+  const head = item[0];
+  if (!head || (head.kind !== 'word' && head.kind !== 'identifier')) return null;
+  let typeEnd = 1;
+  let innerDepth = 0;
+  while (typeEnd < item.length) {
+    const token = item[typeEnd];
+    if (isPunct(token, '(')) innerDepth += 1;
+    if (isPunct(token, ')')) innerDepth -= 1;
+    if (
+      innerDepth === 0 &&
+      token.kind === 'word' &&
+      COLUMN_CONSTRAINTS.has(token.value.toUpperCase())
+    ) {
+      break;
+    }
+    typeEnd += 1;
+  }
+  if (typeEnd <= 1) return null;
+
+  const type = source
+    .slice(item[1].start, item[typeEnd - 1].end)
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (!type) return null;
+
+  let nullable = true;
+  let hasDefault = false;
+  let generated = false;
+  let generatedIdentity = false;
+  let inlinePrimaryKey = false;
+  let foreignKey: ImportedForeignKey | undefined;
+
+  for (let index = typeEnd; index < item.length; index += 1) {
+    const token = item[index];
+    if (isWord(token, 'NOT') && isWord(item[index + 1], 'NULL')) {
+      nullable = false;
+      index += 1;
+    } else if (isWord(token, 'NULL')) {
+      nullable = true;
+    } else if (isWord(token, 'PRIMARY') && isWord(item[index + 1], 'KEY')) {
+      inlinePrimaryKey = true;
+      nullable = false;
+    } else if (isWord(token, 'DEFAULT')) {
+      hasDefault = true;
+    } else if (isWord(token, 'GENERATED')) {
+      generated = true;
+      hasDefault = true;
+      for (let lookahead = index + 1; lookahead < item.length; lookahead += 1) {
+        if (isWord(item[lookahead], 'IDENTITY')) {
+          generatedIdentity = true;
+          nullable = false;
+          break;
+        }
+      }
+    } else if (isWord(token, 'REFERENCES')) {
+      const foreign = readForeignKey(item, index, [normalizeName(head)]);
+      if (foreign) foreignKey = foreign.foreignKey;
+    }
+  }
+
+  if (SERIAL_TYPES.has(type.toLowerCase())) {
+    hasDefault = true;
+    nullable = false;
+  }
+  if (generatedIdentity) nullable = false;
+
+  return {
+    column: { name: normalizeName(head), type, nullable, hasDefault, generated },
+    primaryKey: inlinePrimaryKey ? [normalizeName(head)] : [],
+    ...(foreignKey ? { foreignKey } : {}),
+  };
+}
+
+function splitTableItems(tokens: SqlToken[], openIndex: number): SqlToken[][] | null {
+  const close = findClosingParen(tokens, openIndex);
+  if (close === -1) return null;
+  const items: SqlToken[][] = [];
+  let current: SqlToken[] = [];
+  let depth = 0;
+  for (let cursor = openIndex + 1; cursor < close; cursor += 1) {
+    if (isPunct(tokens[cursor], '(')) depth += 1;
+    if (isPunct(tokens[cursor], ')')) depth -= 1;
+    if (depth === 0 && isPunct(tokens[cursor], ',')) {
+      if (current.length > 0) items.push(current);
+      current = [];
+      continue;
+    }
+    current.push(tokens[cursor]);
+  }
+  if (current.length > 0) items.push(current);
+  return items;
+}
+
+function splitTopLevelTokens(tokens: SqlToken[]): SqlToken[][] {
+  const groups: SqlToken[][] = [];
+  let current: SqlToken[] = [];
+  let depth = 0;
+  for (const token of tokens) {
+    if (isPunct(token, '(')) depth += 1;
+    if (isPunct(token, ')')) depth -= 1;
+    if (depth === 0 && isPunct(token, ',')) {
+      if (current.length > 0) groups.push(current);
+      current = [];
+      continue;
+    }
+    current.push(token);
+  }
+  if (current.length > 0) groups.push(current);
+  return groups;
+}
+
+function applyPrimaryKey(table: MutableTable, primaryKey: string[]): boolean {
+  if (table.primaryKey.length > 0 && table.primaryKey.join(',') !== primaryKey.join(',')) return false;
+  table.primaryKey = primaryKey;
+  for (const column of table.columns) {
+    if (primaryKey.includes(column.name)) column.nullable = false;
+  }
+  return true;
 }
 
 function displayNameFor(schema: string, name: string): string {
@@ -204,6 +394,9 @@ export function parseMigrationFiles(files: MigrationFileInput[]): ParseMigration
         name,
         displayName: displayNameFor(schema, name),
         columns: [],
+        columnsComplete: false,
+        primaryKey: [],
+        foreignKeys: [],
         rls: 'not-found',
         rlsLocations: [],
         definedInFiles: false,
@@ -269,54 +462,44 @@ export function parseMigrationFiles(files: MigrationFileInput[]): ParseMigration
       return;
     }
 
-    const items: SqlToken[][] = [];
-    let current: SqlToken[] = [];
-    let depth = 0;
-    for (let cursor = qualified.next + 1; cursor < close; cursor += 1) {
-      if (isPunct(tokens[cursor], '(')) depth += 1;
-      if (isPunct(tokens[cursor], ')')) depth -= 1;
-      if (depth === 0 && isPunct(tokens[cursor], ',')) {
-        if (current.length > 0) items.push(current);
-        current = [];
-        continue;
-      }
-      current.push(tokens[cursor]);
+    const items = splitTableItems(tokens, qualified.next);
+    if (!items) {
+      record(statement, 'CREATE TABLE', 'warning', `Table ${qualified.name} could not be read.`);
+      return;
     }
-    if (current.length > 0) items.push(current);
 
     const columns: ImportedColumn[] = [];
+    const foreignKeys: ImportedForeignKey[] = [];
+    let declaredPrimaryKey: string[] = [];
     let columnWarning = false;
     for (const item of items) {
       const head = item[0];
       if (!head) continue;
       if (head.kind === 'word' && ['CONSTRAINT', 'PRIMARY', 'UNIQUE', 'CHECK', 'FOREIGN', 'EXCLUDE', 'LIKE'].includes(head.value.toUpperCase())) {
-        continue;
-      }
-      if (head.kind !== 'word' && head.kind !== 'identifier') {
-        columnWarning = true;
-        continue;
-      }
-      let typeEnd = 1;
-      let innerDepth = 0;
-      while (typeEnd < item.length) {
-        const token = item[typeEnd];
-        if (isPunct(token, '(')) innerDepth += 1;
-        if (isPunct(token, ')')) innerDepth -= 1;
-        if (
-          innerDepth === 0 &&
-          token.kind === 'word' &&
-          COLUMN_CONSTRAINTS.has(token.value.toUpperCase())
-        ) {
-          break;
+        if (head.value.toUpperCase() === 'LIKE') columnWarning = true;
+        const constraint = readTableConstraint(item);
+        if (constraint?.primaryKey) {
+          if (declaredPrimaryKey.length === 0) declaredPrimaryKey = constraint.primaryKey;
+          else if (declaredPrimaryKey.join(',') !== constraint.primaryKey.join(',')) columnWarning = true;
         }
-        typeEnd += 1;
+        if (constraint?.foreignKey) foreignKeys.push(constraint.foreignKey);
+        continue;
       }
-      if (typeEnd <= 1) {
+      const parsed = parseColumnDefinition(item, statement.text);
+      if (!parsed) {
         columnWarning = true;
         continue;
       }
-      const typeRaw = statement.text.slice(item[1].start, item[typeEnd - 1].end);
-      columns.push({ name: normalizeName(head), type: typeRaw.replace(/\s+/g, ' ').trim() });
+      if (columns.some((column) => column.name === parsed.column.name)) {
+        columnWarning = true;
+        continue;
+      }
+      columns.push(parsed.column);
+      if (parsed.primaryKey.length > 0) {
+        if (declaredPrimaryKey.length === 0) declaredPrimaryKey = parsed.primaryKey;
+        else if (declaredPrimaryKey.join(',') !== parsed.primaryKey.join(',')) columnWarning = true;
+      }
+      if (parsed.foreignKey) foreignKeys.push(parsed.foreignKey);
     }
 
     const location = locationOf(statement);
@@ -331,10 +514,17 @@ export function parseMigrationFiles(files: MigrationFileInput[]): ParseMigration
       warnings.push(
         `${statement.file}:${statement.line}: duplicate CREATE TABLE for ${table.displayName}; the first definition was kept.`,
       );
+      table.columnsComplete = false;
       return;
     }
     table.definedInFiles = true;
     table.columns = columns;
+    table.foreignKeys = foreignKeys;
+    table.columnsComplete = !columnWarning && columns.length > 0;
+    if (declaredPrimaryKey.length > 0 && !applyPrimaryKey(table, declaredPrimaryKey)) {
+      columnWarning = true;
+      table.columnsComplete = false;
+    }
     record(
       statement,
       'CREATE TABLE',
@@ -365,25 +555,126 @@ export function parseMigrationFiles(files: MigrationFileInput[]): ParseMigration
         isWord(rest[offset + 2], 'LEVEL') &&
         isWord(rest[offset + 3], 'SECURITY'),
     );
-    if (enableIndex === -1) {
+    const location = locationOf(statement);
+    const table = ensureTable(qualified.schema, qualified.name, location);
+    if (enableIndex !== -1) {
+      const state: ImportedRlsState = isWord(rest[enableIndex], 'ENABLE') ? 'enabled' : 'disabled';
+      table.rls = state;
+      table.rlsLocations.push(location);
       record(
         statement,
         'ALTER TABLE',
-        'unsupported',
-        `ALTER TABLE ${qualified.name} is not an ENABLE/DISABLE ROW LEVEL SECURITY statement.`,
+        'parsed',
+        `ROW LEVEL SECURITY ${state.toUpperCase()} on ${table.displayName}.`,
       );
       return;
     }
-    const state: ImportedRlsState = isWord(rest[enableIndex], 'ENABLE') ? 'enabled' : 'disabled';
-    const location = locationOf(statement);
-    const table = ensureTable(qualified.schema, qualified.name, location);
-    table.rls = state;
-    table.rlsLocations.push(location);
+
+    let supported = true;
+    const notes: string[] = [];
+    for (const action of splitTopLevelTokens(rest)) {
+      const first = action[0];
+      if (isWord(first, 'ADD')) {
+        let index = 1;
+        if (isWord(action[index], 'COLUMN')) index += 1;
+        if (
+          isWord(action[index], 'IF') &&
+          isWord(action[index + 1], 'NOT') &&
+          isWord(action[index + 2], 'EXISTS')
+        ) {
+          index += 3;
+        }
+        if (isWord(action[index], 'CONSTRAINT')) {
+          index += 1;
+          if (
+            action[index] &&
+            (action[index].kind === 'word' || action[index].kind === 'identifier')
+          ) {
+            index += 1;
+          }
+        }
+        if (isWord(action[index], 'PRIMARY') && isWord(action[index + 1], 'KEY')) {
+          const list = readIdentifierList(action, index + 2);
+          if (!list || !applyPrimaryKey(table, list.names)) {
+            supported = false;
+          } else {
+            notes.push(`added primary key (${list.names.join(', ')})`);
+          }
+          continue;
+        }
+        if (isWord(action[index], 'FOREIGN') && isWord(action[index + 1], 'KEY')) {
+          const columns = readIdentifierList(action, index + 2);
+          const foreign = columns ? readForeignKey(action, columns.next, columns.names) : null;
+          if (!foreign) {
+            supported = false;
+          } else {
+            table.foreignKeys.push(foreign.foreignKey);
+            notes.push(`added foreign key on (${foreign.foreignKey.columns.join(', ')})`);
+          }
+          continue;
+        }
+        const parsed = parseColumnDefinition(action.slice(index), statement.text);
+        if (!parsed || table.columns.some((column) => column.name === parsed.column.name)) {
+          supported = false;
+          continue;
+        }
+        table.columns.push(parsed.column);
+        if (parsed.foreignKey) table.foreignKeys.push(parsed.foreignKey);
+        if (parsed.primaryKey.length > 0 && !applyPrimaryKey(table, parsed.primaryKey)) {
+          supported = false;
+        }
+        notes.push(`added column ${parsed.column.name}`);
+        continue;
+      }
+      if (isWord(first, 'ALTER')) {
+        let index = 1;
+        if (isWord(action[index], 'COLUMN')) index += 1;
+        const columnToken = action[index];
+        const column =
+          columnToken && (columnToken.kind === 'word' || columnToken.kind === 'identifier')
+            ? table.columns.find((item) => item.name === normalizeName(columnToken))
+            : undefined;
+        const change = action[index + 1];
+        if (!column) {
+          supported = false;
+          continue;
+        }
+        if (isWord(change, 'SET') && isWord(action[index + 2], 'NOT')) {
+          if (!isWord(action[index + 3], 'NULL')) {
+            supported = false;
+            continue;
+          }
+          column.nullable = false;
+          notes.push(`set ${column.name} NOT NULL`);
+        } else if (isWord(change, 'DROP') && isWord(action[index + 2], 'NOT')) {
+          if (!isWord(action[index + 3], 'NULL')) {
+            supported = false;
+            continue;
+          }
+          column.nullable = true;
+          notes.push(`dropped NOT NULL on ${column.name}`);
+        } else if (isWord(change, 'SET') && isWord(action[index + 2], 'DEFAULT')) {
+          column.hasDefault = true;
+          notes.push(`set a default on ${column.name}`);
+        } else if (isWord(change, 'DROP') && isWord(action[index + 2], 'DEFAULT')) {
+          column.hasDefault = false;
+          notes.push(`dropped the default on ${column.name}`);
+        } else {
+          supported = false;
+        }
+        continue;
+      }
+      supported = false;
+    }
+
+    if (!supported) table.columnsComplete = false;
     record(
       statement,
       'ALTER TABLE',
-      'parsed',
-      `ROW LEVEL SECURITY ${state.toUpperCase()} on ${table.displayName}.`,
+      supported ? 'parsed' : 'unsupported',
+      supported
+        ? `${table.displayName}: ${notes.join('; ') || 'table altered'}.`
+        : `ALTER TABLE ${table.displayName} contains a change that is not modelled — fixture metadata is incomplete.`,
     );
   };
 
@@ -792,6 +1083,9 @@ export function parseMigrationFiles(files: MigrationFileInput[]): ParseMigration
       name: table.name,
       displayName: table.displayName,
       columns: table.columns,
+      columnsComplete: table.columnsComplete,
+      primaryKey: table.primaryKey,
+      foreignKeys: table.foreignKeys,
       rls: table.rls,
       rlsLocations: table.rlsLocations,
       definedInFiles: table.definedInFiles,
@@ -801,7 +1095,7 @@ export function parseMigrationFiles(files: MigrationFileInput[]): ParseMigration
     .sort((a, b) => a.displayName.localeCompare(b.displayName));
 
   const inventory: ImportedInventory = {
-    version: 1,
+    version: 2,
     importedAt: new Date().toISOString(),
     files: split.map(({ file, statements: fileStatements }) => ({
       name: file.name,
