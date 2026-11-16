@@ -1,0 +1,433 @@
+import { Link } from 'react-router-dom';
+import { PageHeader } from '../components/ui/PageHeader';
+import { Icon } from '../components/ui/Icon';
+import { DemoTag, PrivilegedNote } from '../components/ui/StatusPill';
+import { useDocumentTitle } from '../lib/useDocumentTitle';
+
+export function Docs() {
+  useDocumentTitle('Docs & help');
+
+  return (
+    <div className="page docs-page">
+      <PageHeader
+        eyebrow="Guide"
+        title={
+          <>
+            Read the workbench <em className="serif-italic">honestly.</em>
+          </>
+        }
+        description="What RLSpect Studio does, how demo outcomes are classified, and the limits you should keep in view. Phase 1 is a local prototype with fictional data."
+        meta={
+          <>
+            <DemoTag />
+            <span>Phase 1 · no live connections</span>
+            <span>No certification claims</span>
+          </>
+        }
+        actions={
+          <>
+            <Link to="/app/projects" className="btn btn--secondary btn--md">
+              <Icon name="layers" size={17} />
+              <span>Open demo projects</span>
+            </Link>
+            <Link to="/app/matrix" className="btn btn--primary btn--md">
+              <Icon name="grid" size={17} />
+              <span>Open access matrix</span>
+            </Link>
+          </>
+        }
+      />
+
+      <div className="docs-layout">
+        <nav className="docs-nav" aria-label="Documentation sections">
+          <p className="eyebrow">On this page</p>
+          <a href="#start">Start with intent</a>
+          <a href="#workflow">The workflow</a>
+          <a href="#rules">How outcomes are decided</a>
+          <a href="#states">Matrix states</a>
+          <a href="#service-role">Service role</a>
+          <a href="#privacy">Data & privacy</a>
+          <a href="#accessibility">Accessibility</a>
+          <a href="#limits">Known limits</a>
+          <a href="#faq">FAQ</a>
+        </nav>
+
+        <article className="docs-body">
+          <section id="start" className="doc-section" aria-labelledby="docs-start-title">
+            <p className="eyebrow">01 · Orientation</p>
+            <h2 id="docs-start-title">Start with intent, not assumptions</h2>
+            <p>
+              RLSpect Studio is an <strong>RLS test workbench</strong>. You write down what each
+              identity should be able to do, then compare that intent with a simulated observation
+              from a demo run. It is not a generic vulnerability scanner and cannot certify that a
+              system is secure.
+            </p>
+            <p>
+              Every project, table, policy count, identity and result in this build is fictional
+              demo data stored in your browser. No Supabase credentials, SQL execution or network
+              scanning exists in Phase 1.
+            </p>
+            <div className="doc-cards">
+              <Link to="/app/projects" className="doc-card">
+                <span className="doc-card__icon">
+                  <Icon name="layers" size={18} />
+                </span>
+                <span>
+                  <strong>Explore projects</strong>
+                  <small>Fictional schemas with tables and intents.</small>
+                </span>
+                <Icon name="arrow-right" size={15} />
+              </Link>
+              <Link to="/app/suites" className="doc-card">
+                <span className="doc-card__icon">
+                  <Icon name="file" size={18} />
+                </span>
+                <span>
+                  <strong>Inspect suites</strong>
+                  <small>Grouped checks and simulated evidence.</small>
+                </span>
+                <Icon name="arrow-right" size={15} />
+              </Link>
+              <Link to="/app/reports" className="doc-card">
+                <span className="doc-card__icon">
+                  <Icon name="download" size={18} />
+                </span>
+                <span>
+                  <strong>Build a demo report</strong>
+                  <small>Print to PDF or download standalone HTML.</small>
+                </span>
+                <Icon name="arrow-right" size={15} />
+              </Link>
+            </div>
+          </section>
+
+          <section id="workflow" className="doc-section" aria-labelledby="docs-workflow-title">
+            <p className="eyebrow">02 · Workflow</p>
+            <h2 id="docs-workflow-title">Five deliberate steps</h2>
+            <ol className="doc-steps">
+              <li>
+                <span className="mono">01</span>
+                <div>
+                  <strong>Select project and schema</strong>
+                  <p>Choose one fictional schema boundary at a time. The topbar project selector sets your active demo context.</p>
+                </div>
+              </li>
+              <li>
+                <span className="mono">02</span>
+                <div>
+                  <strong>Define identities and expected permissions</strong>
+                  <p>Anon, User A, User B and an ops editor are fixed fictional identities. Write expected allow or deny for a table and operation.</p>
+                </div>
+              </li>
+              <li>
+                <span className="mono">03</span>
+                <div>
+                  <strong>Run a safe demo</strong>
+                  <p>A demo run simulates deterministic observations from the scenario seed. It takes a few seconds locally and never touches a database.</p>
+                </div>
+              </li>
+              <li>
+                <span className="mono">04</span>
+                <div>
+                  <strong>Inspect evidence</strong>
+                  <p>Select matrix cells or expand run rows. Read expected intent, simulated observation, evidence tier and rationale side by side.</p>
+                </div>
+              </li>
+              <li>
+                <span className="mono">05</span>
+                <div>
+                  <strong>Export a report</strong>
+                  <p>Preview a DEMO report, then print to PDF or download self-contained HTML. Reports are evidence aids, not certificates.</p>
+                </div>
+              </li>
+            </ol>
+          </section>
+
+          <section id="rules" className="doc-section" aria-labelledby="docs-rules-title">
+            <p className="eyebrow">03 · Classification rules</p>
+            <h2 id="docs-rules-title">How outcomes are decided</h2>
+            <p>
+              Intent and observation are separate facts. The workbench compares them, then weighs
+              evidence strength. Missing or weak evidence never becomes a pass.
+            </p>
+            <div className="table-scroll">
+              <table className="data doc-table">
+                <thead>
+                  <tr>
+                    <th scope="col">Outcome</th>
+                    <th scope="col">Rule used in this demo</th>
+                    <th scope="col">What it does not mean</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <tr>
+                    <td>
+                      <span className="status-pill status-pill--pass">
+                        <span className="status-pill__dot" aria-hidden="true" />
+                        Agrees with intent
+                      </span>
+                    </td>
+                    <td>Observed result equals authored expectation, with strong or partial evidence.</td>
+                    <td>Not a proof of security, and not certification of the policy.</td>
+                  </tr>
+                  <tr>
+                    <td>
+                      <span className="status-pill status-pill--fail">
+                        <span className="status-pill__dot" aria-hidden="true" />
+                        Mismatch
+                      </span>
+                    </td>
+                    <td>
+                      Observed result differs from intent <em>and</em> evidence is strong.
+                    </td>
+                    <td>Not automatically “vulnerable”. A person must investigate the cause.</td>
+                  </tr>
+                  <tr>
+                    <td>
+                      <span className="status-pill status-pill--review">
+                        <span className="status-pill__dot" aria-hidden="true" />
+                        Needs review
+                      </span>
+                    </td>
+                    <td>
+                      Observation is unknown, evidence is absent, or a mismatch has only partial
+                      evidence.
+                    </td>
+                    <td>Not safe. It means the demo cannot support a conclusion.</td>
+                  </tr>
+                  <tr>
+                    <td>
+                      <span className="status-pill status-pill--not-tested">
+                        <span className="status-pill__dot" aria-hidden="true" />
+                        Not tested
+                      </span>
+                    </td>
+                    <td>The check has no simulated observation yet.</td>
+                    <td>Not an implicit pass. An untested cell is a gap.</td>
+                  </tr>
+                  <tr>
+                    <td>
+                      <span className="status-pill status-pill--privileged">
+                        <span className="status-pill__dot" aria-hidden="true" />
+                        Privileged · N/A
+                      </span>
+                    </td>
+                    <td>The service role bypasses RLS by design; it is excluded from scoring.</td>
+                    <td>Not evidence about any normal user’s policy access.</td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+            <div className="doc-rule-grid">
+              <div className="doc-rule">
+                <h3>Evidence tiers</h3>
+                <dl>
+                  <div>
+                    <dt>Strong trace</dt>
+                    <dd>Enough simulated detail to compare intent and observation confidently.</dd>
+                  </div>
+                  <div>
+                    <dt>Partial trace</dt>
+                    <dd>Useful but incomplete; mismatches become review rather than fail.</dd>
+                  </div>
+                  <div>
+                    <dt>No trace</dt>
+                    <dd>Always review. It can never produce an agreeing outcome.</dd>
+                  </div>
+                </dl>
+              </div>
+              <div className="doc-rule doc-rule--emphasis">
+                <h3>UNKNOWN is not SAFE</h3>
+                <p>
+                  The classifier keeps unknown observations in review. Demo cells marked
+                  “untested” remain gaps. There is no default-safe state anywhere in the
+                  workbench.
+                </p>
+              </div>
+            </div>
+          </section>
+
+          <section id="states" className="doc-section" aria-labelledby="docs-states-title">
+            <p className="eyebrow">04 · Matrix</p>
+            <h2 id="docs-states-title">Reading the access matrix</h2>
+            <p>
+              Each cell is a scenario for one table operation and one identity. Select a cell to
+              open its evidence panel. A dash means no check has been authored for that
+              combination — it is a gap, not a denial.
+            </p>
+            <ul className="doc-legend">
+              <li>
+                <span className="matrix-state matrix-state--allowed">
+                  <Icon name="check" size={13} /> Allowed
+                </span>
+                Observed access agrees with an “allow” intent.
+              </li>
+              <li>
+                <span className="matrix-state matrix-state--denied">
+                  <Icon name="minus" size={13} /> Denied
+                </span>
+                Observed access agrees with a “deny” intent.
+              </li>
+              <li>
+                <span className="matrix-state matrix-state--mismatch">
+                  <Icon name="alert" size={13} /> Mismatch
+                </span>
+                Observed access disagrees with intent, with strong evidence. Investigate.
+              </li>
+              <li>
+                <span className="matrix-state matrix-state--review">
+                  <Icon name="eye" size={13} /> Review
+                </span>
+                Unknown or under-evidenced. No conclusion is allowed.
+              </li>
+              <li>
+                <span className="matrix-state matrix-state--untested">
+                  <span className="matrix-cell__dot" /> Untested
+                </span>
+                No simulated observation exists yet.
+              </li>
+              <li>
+                <span className="matrix-state matrix-state--privileged">
+                  <Icon name="lock" size={12} /> Privileged
+                </span>
+                Service role; RLS bypassed and excluded from scoring.
+              </li>
+            </ul>
+          </section>
+
+          <section id="service-role" className="doc-section" aria-labelledby="docs-service-title">
+            <p className="eyebrow">05 · Privileged access</p>
+            <h2 id="docs-service-title">Why service_role is never a normal identity</h2>
+            <p>
+              In Supabase, the <span className="mono">service_role</span> key is privileged: it
+              bypasses row-level security. Testing it as though it were “User A” would produce
+              misleading results. This workbench shows service-role rows as privileged context and
+              excludes them from agreement.
+            </p>
+            <div className="callout callout--privileged">
+              <Icon name="lock" size={18} />
+              <div>
+                <p>
+                  <strong>Rule:</strong> a service-role observation is never a pass, a fail, or
+                  evidence that a normal user can reach a row. Test the same operation with a
+                  regular identity to learn about policy behavior.
+                </p>
+                <PrivilegedNote />
+              </div>
+            </div>
+          </section>
+
+          <section id="privacy" className="doc-section" aria-labelledby="docs-privacy-title">
+            <p className="eyebrow">06 · Data & privacy</p>
+            <h2 id="docs-privacy-title">Everything stays in this browser</h2>
+            <ul className="doc-list">
+              <li>Demo projects, scenarios, runs and preferences are stored in local storage under <span className="mono">rls-spect-studio:v1</span>.</li>
+              <li>No Supabase credentials, AI API keys, payment provider or backend integration exists in Phase 1.</li>
+              <li>No network scan, SQL execution, authentication or user-uploaded code execution occurs.</li>
+              <li>The only network requests are for the app’s static assets and web fonts when available.</li>
+              <li>Disable “Remember demo changes” in Settings to stop persisting state, or reset the demo to restore fixtures.</li>
+              <li>Reports download locally. They are not uploaded to a reporting service.</li>
+            </ul>
+          </section>
+
+          <section id="accessibility" className="doc-section" aria-labelledby="docs-a11y-title">
+            <p className="eyebrow">07 · Accessibility</p>
+            <h2 id="docs-a11y-title">Keyboard and motion</h2>
+            <p>
+              The workspace supports keyboard navigation, visible focus styles, a skip link and
+              semantic tables. Matrix cells expose <span className="mono">aria-pressed</span> and
+              announce detail changes politely. Dialogs trap focus and restore it on close.
+            </p>
+            <p>
+              Set motion to <strong>Reduced</strong> in Settings to disable scroll reveals,
+              shimmer effects and progress transitions. The app also follows your device’s
+              reduced-motion preference by default.
+            </p>
+          </section>
+
+          <section id="limits" className="doc-section" aria-labelledby="docs-limits-title">
+            <p className="eyebrow">08 · Scope</p>
+            <h2 id="docs-limits-title">Known limits in Phase 1</h2>
+            <div className="callout callout--review">
+              <Icon name="alert" size={18} />
+              <div>
+                <p>
+                  There is no Supabase connection, schema import, SQL generation, authentication or
+                  live RLS execution. Results are deterministic simulations from fictional
+                  fixtures. Do not use them as a security assurance for a real system.
+                </p>
+              </div>
+            </div>
+            <ul className="doc-list">
+              <li>Schema metadata is authored demo content, not introspected.</li>
+              <li>Run observations are seeded simulations; they do not execute queries.</li>
+              <li>Reports are local HTML and print output, not signed or certified artifacts.</li>
+              <li>Identity labels are fictional; no JWT or auth session is created.</li>
+            </ul>
+          </section>
+
+          <section id="faq" className="doc-section" aria-labelledby="docs-faq-title">
+            <p className="eyebrow">09 · FAQ</p>
+            <h2 id="docs-faq-title">Questions worth asking</h2>
+            <div className="faq">
+              <details>
+                <summary>Is this a vulnerability scanner?</summary>
+                <p>
+                  No. It is an RLS test workbench for comparing intent with simulated observation.
+                  It does not scan, exploit or certify anything. A mismatch is an invitation to
+                  investigate, not a vulnerability label.
+                </p>
+              </details>
+              <details>
+                <summary>Does it connect to my Supabase project?</summary>
+                <p>
+                  Not in Phase 1. There is no credential field, network scan or SQL execution. The
+                  “connections” count is always zero in this build.
+                </p>
+              </details>
+              <details>
+                <summary>Can I trust “Agrees with intent” as safe?</summary>
+                <p>
+                  No. It means one simulated observation matched your authored expectation with
+                  evidence. It is not proof of security, coverage or policy correctness.
+                </p>
+              </details>
+              <details>
+                <summary>Why can’t I add a service-role scenario?</summary>
+                <p>
+                  Service role bypasses RLS, so it cannot act as a normal test identity. Existing
+                  service-role examples remain visible as privileged, untested or not-applicable
+                  context and are excluded from agreement.
+                </p>
+              </details>
+              <details>
+                <summary>Where did my demo data go?</summary>
+                <p>
+                  It lives in this browser’s local storage. Clearing site data, disabling
+                  persistence and resetting the demo can remove it. Reset restores the seeded
+                  fictional projects.
+                </p>
+              </details>
+              <details>
+                <summary>How do I export a report?</summary>
+                <p>
+                  Open Reports, select a completed demo run, then use “Print / Save PDF” for the
+                  browser dialog or “Download HTML” for a standalone file. Both are local exports
+                  marked DEMO.
+                </p>
+              </details>
+            </div>
+          </section>
+
+          <div className="doc-end">
+            <p>Ready to explore the fictional evidence?</p>
+            <Link to="/app/matrix" className="btn btn--primary btn--md">
+              <span>Open the access matrix</span>
+              <Icon name="arrow-right" size={16} />
+            </Link>
+          </div>
+        </article>
+      </div>
+    </div>
+  );
+}

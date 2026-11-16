@@ -1,0 +1,125 @@
+/* Print only the report paper, never the workspace chrome. */
+
+@media print {
+  @page {
+    size: A4;
+    margin: 14mm;
+  }
+
+  html,
+  body {
+    background: #fff !important;
+    color: #18211c !important;
+  }
+
+  body::after,
+  .skip-link,
+  .sidebar,
+  .sidebar-scrim,
+  .app-topbar,
+  .app-footer,
+  .page-head,
+  .back-row,
+  .report-controls,
+  .report-stage::before,
+  .toast-viewport,
+  .modal-backdrop,
+  .callout {
+    display: none !important;
+  }
+
+  .app-shell,
+  .app-body,
+  .app-main,
+  .page,
+  .report-page,
+  .report-layout,
+  .report-stage {
+    display: block !important;
+    width: auto !important;
+    max-width: none !important;
+    min-height: 0 !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    border: 0 !important;
+    background: #fff !important;
+    box-shadow: none !important;
+  }
+
+  .report-preview {
+    max-width: none !important;
+    width: 100% !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    border: 0 !important;
+    border-radius: 0 !important;
+    background: #fff !important;
+    color: #18211c !important;
+    box-shadow: none !important;
+    font-size: 10pt;
+  }
+
+  .report-preview * {
+    -webkit-print-color-adjust: exact;
+    print-color-adjust: exact;
+  }
+
+  .report-preview a {
+    color: inherit !important;
+    text-decoration: none !important;
+  }
+
+  .report-preview .table-scroll {
+    overflow: visible !important;
+    border-color: rgba(24, 33, 28, 0.22) !important;
+  }
+
+  .report-table {
+    min-width: 0 !important;
+    font-size: 8.5pt;
+  }
+
+  .report-table tr,
+  .report-review-list li,
+  .report-summary,
+  .report-paper__meta {
+    break-inside: avoid;
+  }
+
+  .report-section {
+    break-inside: auto;
+  }
+
+  .report-section h3,
+  .report-paper__title {
+    break-after: avoid;
+  }
+
+  .report-paper__head {
+    border-bottom-color: #18211c !important;
+  }
+
+  .report-paper__foot {
+    border-top-color: #18211c !important;
+  }
+
+  .report-warning {
+    background: #f7e9e4 !important;
+    border-color: #e6c1b9 !important;
+    border-left-color: #9b4036 !important;
+    color: #6d3129 !important;
+  }
+
+  .report-demo {
+    color: #7d5a1d !important;
+    border-color: #b48b45 !important;
+  }
+
+  .report-preview .mono {
+    font-family: 'IBM Plex Mono', 'Cascadia Mono', monospace !important;
+  }
+
+  .report-preview .sr-only {
+    display: none !important;
+  }
+}

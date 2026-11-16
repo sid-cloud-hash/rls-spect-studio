@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="en" data-theme="ink" data-motion="full" data-density="comfortable">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta
+      name="description"
+      content="RLSpect Studio is a local-first RLS regression workbench. Define expected access, run demo policy checks and review evidence before shipping."
+    />
+    <meta name="theme-color" content="#08110f" />
+    <title>RLSpect Studio — the RLS regression workbench</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Fraunces:ital,opsz,wght@0,9..144,300..700;1,9..144,300..700&family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600&display=swap"
+      rel="stylesheet"
+    />
+    <script>
+      (function () {
+        try {
+          var saved = JSON.parse(localStorage.getItem('rls-spect-studio:v1') || 'null');
+          var settings = (saved && saved.settings) || {};
+          var theme = settings.theme || 'ink';
+          if (theme === 'system') {
+            theme = window.matchMedia('(prefers-color-scheme: light)').matches ? 'paper' : 'ink';
+          }
+          document.documentElement.dataset.theme = theme === 'paper' ? 'paper' : 'ink';
+          var motion = settings.motion || 'full';
+          if (motion === 'reduced') document.documentElement.dataset.motion = 'reduced';
+          if (settings.density === 'compact') document.documentElement.dataset.density = 'compact';
+        } catch (error) {
+          /* first load or storage unavailable — defaults apply */
+        }
+      })();
+    </script>
+  </head>
+  <body>
+    <div id="root"></div>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>
