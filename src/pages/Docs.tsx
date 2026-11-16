@@ -45,6 +45,7 @@ export function Docs() {
           <a href="#start">Start with intent</a>
           <a href="#workflow">The workflow</a>
           <a href="#sql-import">SQL import (static)</a>
+          <a href="#pgtap">pgTAP export (static)</a>
           <a href="#rules">How outcomes are decided</a>
           <a href="#states">Matrix states</a>
           <a href="#service-role">Service role</a>
@@ -108,6 +109,16 @@ export function Docs() {
                 <span>
                   <strong>Import migrations</strong>
                   <small>Parse .sql files into a static policy inventory.</small>
+                </span>
+                <Icon name="arrow-right" size={15} />
+              </Link>
+              <Link to="/app/test-pack" className="doc-card">
+                <span className="doc-card__icon">
+                  <Icon name="download" size={18} />
+                </span>
+                <span>
+                  <strong>Export a pgTAP pack</strong>
+                  <small>Reviewable SQL for a local Supabase database, unexecuted.</small>
                 </span>
                 <Icon name="arrow-right" size={15} />
               </Link>
@@ -193,6 +204,45 @@ export function Docs() {
               <li>“Suggested tests” open the scenario builder as unverified expected access. Any later run remains a separate, clearly labelled DEMO simulation.</li>
               <li>The parser is intentionally conservative and does not cover every PostgreSQL statement or expression construct. Review warnings before relying on an inventory.</li>
             </ul>
+          </section>
+
+          <section id="pgtap" className="doc-section" aria-labelledby="docs-pgtap-title">
+            <p className="eyebrow">Local export · static</p>
+            <h2 id="docs-pgtap-title">Generate pgTAP tests without pretending they ran</h2>
+            <p>
+              The <Link to="/app/test-pack">Test pack</Link> page turns a suite of checks into a
+              downloadable pgTAP SQL file plus a README. It uses only the imported table, column,
+              RLS and policy metadata. The workbench does not open a database connection, execute
+              the SQL, or store pgTAP output.
+            </p>
+            <p>
+              Verified on <span className="mono">2026-11-16</span>: Supabase CLI{' '}
+              <span className="mono">3.1.0</span> and pgTAP <span className="mono">1.3.4</span>.
+              Generated files target <span className="mono">supabase/tests/</span> and are written
+              for the local <span className="mono">supabase test db</span> workflow, where each file
+              runs inside its own transaction and is rolled back.
+            </p>
+            <div className="callout callout--review">
+              <Icon name="alert" size={18} />
+              <div>
+                <p>
+                  <strong>Unexecuted by construction.</strong> A preview or download is not
+                  evidence. Run the pack yourself against a disposable local database and keep the
+                  actual console output. Never treat a generated test as a passing test.
+                </p>
+              </div>
+            </div>
+            <ul className="doc-list">
+              <li>Only scenarios with a complete table definition, a single UUID primary key, explicit RLS enablement and a provable <span className="mono">owner = auth.uid()</span> policy are generated.</li>
+              <li>Every required fixture column must have a deterministic value. Unknown foreign keys, restrictive policies, ambiguous owner columns and DELETE allow expectations are refused with a reason.</li>
+              <li>The SQL sets <span className="mono">role authenticated</span> and <span className="mono">request.jwt.claim.sub</span> locally, resets them between identities, then calls <span className="mono">finish()</span> and <span className="mono">rollback</span>.</li>
+              <li><span className="mono">service_role</span> is excluded because it bypasses RLS. Anonymous scenarios are excluded because table grants are not known from static files.</li>
+              <li>No password, connection string, project URL or API key appears in generated files; auth fixture inserts use <span className="mono">on conflict (id) do nothing</span>.</li>
+              <li>Demo runs remain a separate execution mode. They carry <span className="mono">demo-simulation</span> provenance and are never merged with pgTAP results.</li>
+            </ul>
+            <p className="muted small">
+              Repository documentation: <span className="mono">docs/PGTAP_EXPORT.md</span>.
+            </p>
           </section>
 
           <section id="rules" className="doc-section" aria-labelledby="docs-rules-title">
@@ -380,6 +430,7 @@ export function Docs() {
               <li>The only network requests are for the app’s static assets and web fonts when available.</li>
               <li>Disable “Remember demo changes” in Settings to stop persisting state, delete an imported inventory from its detail page, or reset the demo to restore fixtures.</li>
               <li>Reports download locally. They are not uploaded to a reporting service.</li>
+              <li>Generated pgTAP SQL and README text stay in the page preview or download locally. They contain no database credentials and are never uploaded.</li>
             </ul>
           </section>
 
@@ -408,8 +459,9 @@ export function Docs() {
                   There is no Supabase connection, authentication or live RLS execution. Demo
                   results are deterministic simulations from fictional fixtures. Static migration
                   import parses text only; it does not execute SQL, validate PostgreSQL syntax fully
-                  or prove runtime policy behaviour. Do not use either feature as a security
-                  assurance for a real system.
+                  or prove runtime policy behaviour. The pgTAP export writes files for you to run
+                  locally; it does not run them, record their output or contact a database. Do not
+                  use any of these features as security assurance for a real system.
                 </p>
               </div>
             </div>
@@ -418,6 +470,8 @@ export function Docs() {
               <li>Imported inventories reflect only the supplied files; missing migrations produce incomplete results.</li>
               <li>The SQL parser supports a conservative subset and flags unsupported statements for review.</li>
               <li>Run observations are seeded simulations; they do not execute queries.</li>
+              <li>Generated pgTAP files are unexecuted text. The workbench cannot confirm that a local run succeeded.</li>
+              <li>The pgTAP generator refuses unsupported schemas and does not cover grants, triggers or custom claims.</li>
               <li>Reports are local HTML and print output, not signed or certified artifacts.</li>
               <li>Identity labels are fictional; no JWT or auth session is created.</li>
             </ul>
@@ -471,6 +525,33 @@ export function Docs() {
                   No. A missing statement may mean the migration set is incomplete, the policy lives
                   in another file, or the parser could not read the syntax. Coverage hints are
                   prompts for investigation, not vulnerability findings.
+                </p>
+              </details>
+              <details>
+                <summary>Do generated pgTAP tests prove my RLS works?</summary>
+                <p>
+                  No. They are unexecuted SQL files. The workbench does not connect to a database or
+                  record pgTAP output. A generated check becomes evidence only after you run it
+                  locally and keep the actual result. Even then it covers the authored scenarios,
+                  not every policy path or grant.
+                </p>
+              </details>
+              <details>
+                <summary>Can I run the generated tests against production?</summary>
+                <p>
+                  The export is designed for a disposable local Supabase database and the local
+                  <span className="mono"> supabase test db</span> workflow. This phase has no
+                  remote or production execution path. Do not adapt the files to a hosted project
+                  without an independent review of fixtures, roles and rollback.
+                </p>
+              </details>
+              <details>
+                <summary>Why are some scenarios refused?</summary>
+                <p>
+                  The generator needs a complete table definition, a single UUID key, explicit RLS
+                  enablement, a provable owner column and deterministic values for every required
+                  fixture column. Ambiguous policies, unknown foreign keys, service-role scenarios
+                  and anonymous grants are refused with a reason rather than guessed.
                 </p>
               </details>
               <details>

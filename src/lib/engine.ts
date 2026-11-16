@@ -3,8 +3,16 @@ import type {
   IdentityKind,
   ObservedResult,
   Run,
+  RunProvenance,
   Scenario,
 } from './types';
+
+export const DEMO_RUN_PROVENANCE: RunProvenance = {
+  origin: 'deterministic-demo-simulator',
+  description:
+    'Seeded deterministically in this browser from fictional fixtures. No database, SQL, credential or network request was involved.',
+  databaseContacted: false,
+};
 
 /** FNV-1a — small, stable, dependency-free seed for deterministic demo outcomes. */
 export function hashString(value: string): number {
@@ -84,6 +92,8 @@ export function prepareDemoRun(input: {
       durationMs,
       results,
       note: 'DEMO — simulated policy observations generated in this browser. No database was queried.',
+      executionMode: 'demo-simulation',
+      provenance: DEMO_RUN_PROVENANCE,
     },
     scenarios: updatedScenarios,
   };

@@ -158,9 +158,10 @@ export function buildReportDocument({
     <div><dt>Prepared by</dt><dd>${e(preparedBy)}</dd></div>
     <div><dt>Generated</dt><dd>${e(generated)}</dd></div>
     <div><dt>Status</dt><dd>Demo complete</dd></div>
+    <div><dt>Execution mode</dt><dd class="mono">${e(run.executionMode)}</dd></div>
   </dl>
 
-  <p class="warning"><strong>Simulated report.</strong> Every expected and observed value in this document comes from fictional local demo data. No Supabase project, policy, credential or database was contacted. This is not a security certification and does not prove that any system is safe.</p>
+  <p class="warning"><strong>Simulated report.</strong> ${e(run.provenance.description)} Every expected and observed value in this document is fictional demo data. This is not a security certification and does not prove that any system is safe.</p>
 
   <h2>Observed agreement</h2>
   <div class="summary">

@@ -100,6 +100,7 @@ describe('migration inventory', () => {
     ].join('\n');
 
     const inventory = parse(sql);
+    expect(inventory.version).toBe(2);
     expect(inventory.stats.tables).toBe(1);
     expect(inventory.stats.policies).toBe(2);
 
@@ -108,10 +109,20 @@ describe('migration inventory', () => {
     expect(orders.definedInFiles).toBe(true);
     expect(orders.rls).toBe('enabled');
     expect(orders.columns).toEqual([
-      { name: 'id', type: 'uuid' },
-      { name: 'customer_id', type: 'uuid' },
-      { name: 'total_cents', type: 'integer' },
-      { name: 'created_at', type: 'timestamptz' },
+      { name: 'id', type: 'uuid', nullable: false, hasDefault: false, generated: false },
+      { name: 'customer_id', type: 'uuid', nullable: false, hasDefault: false, generated: false },
+      { name: 'total_cents', type: 'integer', nullable: true, hasDefault: true, generated: false },
+      { name: 'created_at', type: 'timestamptz', nullable: true, hasDefault: false, generated: false },
+    ]);
+    expect(orders.primaryKey).toEqual(['id']);
+    expect(orders.columnsComplete).toBe(true);
+    expect(orders.foreignKeys).toEqual([
+      {
+        columns: ['customer_id'],
+        referencedSchema: 'public',
+        referencedTable: 'customers',
+        referencedColumns: ['id'],
+      },
     ]);
     expect(orders.locations[0]).toMatchObject({ file: '001_init.sql', line: 2, statement: 1 });
 
@@ -135,6 +146,86 @@ describe('migration inventory', () => {
     });
   });
 
+  it('records table-level keys, multi-word types and generated columns', () => {
+    const inventory = parse(
+      [
+        'CREATE TABLE public.events (',
+        '  id uuid,',
+        '  owner_id uuid NOT NULL,',
+        '  payload jsonb DEFAULT \'{}\'::jsonb,',
+        '  occurred_at timestamp with time zone NOT NULL,',
+        '  PRIMARY KEY (id)',
+        ');',
+        'CREATE TABLE public.counters (',
+        '  id integer GENERATED ALWAYS AS IDENTITY PRIMARY KEY,',
+        '  label text',
+        ');',
+      ].join('\n'),
+    );
+
+    const events = tableByName(inventory, 'events');
+    expect(events.primaryKey).toEqual(['id']);
+    expect(events.columns).toEqual([
+      { name: 'id', type: 'uuid', nullable: false, hasDefault: false, generated: false },
+      { name: 'owner_id', type: 'uuid', nullable: false, hasDefault: false, generated: false },
+      { name: 'payload', type: 'jsonb', nullable: true, hasDefault: true, generated: false },
+      {
+        name: 'occurred_at',
+        type: 'timestamp with time zone',
+        nullable: false,
+        hasDefault: false,
+        generated: false,
+      },
+    ]);
+    expect(events.columnsComplete).toBe(true);
+
+    const counters = tableByName(inventory, 'counters');
+    expect(counters.primaryKey).toEqual(['id']);
+    expect(counters.columns[0]).toEqual({
+      name: 'id',
+      type: 'integer',
+      nullable: false,
+      hasDefault: true,
+      generated: true,
+    });
+  });
+
+  it('applies ADD COLUMN, SET NOT NULL and ADD PRIMARY KEY without guessing', () => {
+    const inventory = parse(
+      [
+        'CREATE TABLE public.orders (id uuid, total integer);',
+        'ALTER TABLE public.orders ADD COLUMN IF NOT EXISTS note text;',
+        'ALTER TABLE public.orders ALTER COLUMN note SET NOT NULL;',
+        'ALTER TABLE public.orders ADD CONSTRAINT orders_pkey PRIMARY KEY (id);',
+      ].join('\n'),
+    );
+
+    const orders = tableByName(inventory, 'orders');
+    expect(orders.primaryKey).toEqual(['id']);
+    expect(orders.columns.find((column) => column.name === 'note')).toEqual({
+      name: 'note',
+      type: 'text',
+      nullable: false,
+      hasDefault: false,
+      generated: false,
+    });
+    expect(orders.columnsComplete).toBe(true);
+    expect(inventory.statements.every((statement) => statement.status === 'parsed')).toBe(true);
+  });
+
+  it('marks table mutations it cannot model as incomplete', () => {
+    const inventory = parse(
+      [
+        'CREATE TABLE public.orders (id uuid, note text);',
+        'ALTER TABLE public.orders DROP COLUMN note;',
+      ].join('\n'),
+    );
+
+    const orders = tableByName(inventory, 'orders');
+    expect(orders.columnsComplete).toBe(false);
+    expect(inventory.statements[1].status).toBe('unsupported');
+  });
+
   it('preserves quoted identifiers, schema names and roles', () => {
     const inventory = parse(
       [
@@ -151,8 +242,8 @@ describe('migration inventory', () => {
     const table = tableByName(inventory, 'Sales.Order Items');
     expect(table.schema).toBe('Sales');
     expect(table.columns).toEqual([
-      { name: 'ID', type: 'bigint' },
-      { name: 'Label', type: 'text' },
+      { name: 'ID', type: 'bigint', nullable: true, hasDefault: false, generated: false },
+      { name: 'Label', type: 'text', nullable: true, hasDefault: false, generated: false },
     ]);
     expect(table.rls).toBe('enabled');
     expect(table.policies[0]).toMatchObject({

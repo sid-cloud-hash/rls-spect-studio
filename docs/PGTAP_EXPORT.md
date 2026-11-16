@@ -1,0 +1,188 @@
+# pgTAP test pack export
+
+Status: static export only. RLSpect Studio generates text files; it does not run them.
+
+This document describes the pgTAP pack export added after the static SQL import phase. It
+documents the verified tool versions, the local workflow the generated files target, and the
+conditions under which a scenario is refused.
+
+## Verified versions and references
+
+Documentation and package metadata were checked on **2026-11-16**.
+
+| Component | Version used in generated headers | Role |
+| --- | --- | --- |
+| Supabase CLI | `3.1.0` | Runs `supabase test db` against the local stack |
+| pgTAP | `1.3.4` | SQL assertion framework installed by the local Supabase stack |
+
+References used for the transaction and identity pattern:
+
+- Supabase local testing overview: <https://supabase.com/docs/guides/local-development/testing/overview>
+- pgTAP documentation: <https://pgtap.org/>
+- `supabase test db` command reference in the local development testing documentation
+
+The generated file uses `begin;`, `select plan(n);`, `select * from finish();` and `rollback;`.
+Each test file is executed by the local runner inside its own transaction.
+
+## What the export produces
+
+For a suite of scenarios the export produces up to two files:
+
+- `supabase/tests/<suite>-<project>_rls_test.sql`
+- `supabase/tests/<suite>-<project>_README.md`
+
+The SQL file always starts with a header stating that it is **UNEXECUTED**, the generating
+project and suite, the source scenario count, and the verified tool versions. The README repeats
+the warning and documents prerequisites, test identities, fixture setup, expected results,
+exclusions, cleanup and rollback.
+
+The preview and downloads are local. No file is uploaded from RLSpect Studio.
+
+## Eligibility rules
+
+A scenario is generated only when all required facts can be proven from the imported inventory:
+
+1. The project has an imported static inventory (`version: 2`) and the table is defined in the
+   supplied files.
+2. The table declares a complete column list (`columnsComplete`), primary key, and column
+   metadata parsed from `CREATE TABLE` / `ALTER TABLE`.
+3. Row-level security is explicitly **enabled** for the table in the supplied migration files.
+4. The table has exactly one primary-key column and its type is UUID. Composite or non-UUID keys
+   are refused.
+5. The acting identity is a fixed authenticated identity with a deterministic UUID. `anon` and
+   `service_role` are never used to claim an RLS result.
+6. The owner column is provable from a permissive policy of the form
+   `<owner> = auth.uid()` (or the reversed form) that applies to the scenario operation.
+7. Every required fixture column has a deterministic value the generator knows how to write:
+   UUID, boolean, numeric, text, json/jsonb, timestamp/date/time, interval, or a supported
+   `auth.users` reference.
+8. The table has no unknown foreign keys outside `auth.users`, no restrictive policies affecting
+   the operation, no mixed owner columns across policy operations, and no UPDATE `WITH CHECK`
+   owner mismatch.
+9. Allow/DELETE is never generated. A DELETE allow expectation is refused because it would need a
+   destructive fixture assertion that this phase does not attempt.
+
+Scenarios that fail any check remain visible in the export table with the label **Cannot generate
+safely**, a human-readable reason, and a stable code:
+
+| Code | Meaning |
+| --- | --- |
+| `project-not-imported` | The project has no static inventory. |
+| `inventory-outdated` | The stored inventory predates the metadata required for fixtures. |
+| `table-not-imported` | The scenario table is absent from the inventory. |
+| `columns-incomplete` | The table definition or a required column could not be parsed completely. |
+| `rls-not-enabled` | No explicit `ENABLE ROW LEVEL SECURITY` was found. |
+| `primary-key-unsupported` | The table lacks a single UUID primary key. |
+| `owner-not-provable` | No permissive policy proves the owner column from `auth.uid()`. |
+| `owner-column-ambiguous` | Policies for this operation use different owner columns. |
+| `restrictive-policy` | A restrictive policy could change the outcome and cannot be modelled safely. |
+| `delete-allow-unsupported` | The scenario expects a permitted DELETE. |
+| `deny-not-provable` | The imported policy set cannot prove the deny path for this operation. |
+| `foreign-key-unknown` | A fixture column references a table the generator cannot populate safely. |
+| `fixture-column-unknown` | A required column has no deterministic fixture value. |
+| `identity-uuid-unknown` | The identity has no fixed test UUID. |
+| `privileged-role` | The scenario uses a role that bypasses RLS. |
+| `anon-grants-unknown` | Anonymous table grants are not known from the static import. |
+
+## Transaction and identity pattern
+
+The generated file follows this shape:
+
+```sql
+begin;
+
+create extension if not exists pgtap with schema extensions;
+
+select plan(3);
+
+-- fixture users and rows inserted as the privileged local test role
+insert into auth.users (id) values ('…') on conflict (id) do nothing;
+insert into public.orders (id, customer_id) values ('…', '…');
+
+set local role authenticated;
+set local request.jwt.claim.sub = '<fixed UUID>';
+-- assertions for this identity
+reset role;
+reset request.jwt.claim.sub;
+
+-- next identity blocks …
+
+select * from finish();
+rollback;
+```
+
+- Role and JWT claim are set with `set local` inside the transaction and cleared after each
+  identity block.
+- Assertions use `results_eq`, `is_empty`, and `throws_ok(..., '42501', ...)`.
+- Fixture identifiers are derived deterministically from the scenario and table names, so the
+  same inputs produce the same file.
+- Dollar-quoted SQL bodies use a collision-free `$pgtap$` tag.
+- No password, connection string, project URL, API key, or service-role key is emitted.
+
+## Local workflow
+
+Prerequisites:
+
+- Docker running locally.
+- Supabase CLI `3.1.0` (or a newer version you have verified) on `PATH`.
+- A disposable local Supabase project. Do not point this workflow at a hosted project.
+- Your migrations applied to the local database.
+
+```bash
+supabase start
+supabase db reset          # applies migrations to the local development database
+# save the generated files under supabase/tests/
+supabase test db
+```
+
+`supabase test db` discovers `supabase/tests/*.sql`, runs each file inside a transaction, and
+rolls the transaction back. The generated files are named to sit in that directory.
+
+The export never runs this command, never opens a connection, and never records output. There is
+no `--remote`, hosted URL, or production path in this phase.
+
+## Recording actual results
+
+Generated SQL is not evidence until you run it. Suggested process:
+
+1. Run `supabase test db` locally and copy the console output.
+2. Keep that output next to the generated files, for example in a review note or CI artifact.
+3. If a check fails, investigate the policy and fixture assumptions; do not edit the generated
+   expected outcome to force a pass.
+4. Keep simulated demo runs and pgTAP output separate. Demo runs carry
+   `executionMode: demo-simulation` and provenance stating that no database was contacted. pgTAP
+   output is not imported as a demo run in this phase.
+
+## Security boundaries
+
+- `service_role` bypasses RLS and is never used to claim that an RLS test passed. Scenarios using
+  it are excluded as privileged context.
+- `anon` grants are not inferred from static files, so anonymous access scenarios are excluded
+  unless grants become known in a future phase.
+- Identity is set from a deterministic UUID supplied by the test, not from user-editable metadata
+  or an untrusted JWT payload.
+- Test users and fixture rows live only inside the transaction. Existing rows are never updated or
+  deleted; auth user inserts use `on conflict (id) do nothing`.
+- The generator emits no `commit`, `truncate`, `drop table`, credential, or secret.
+
+## Known limitations
+
+- Static inventory cannot prove grants, column privileges, triggers, defaults, constraints, or
+  application-level authorization.
+- Policies that depend on custom claims, joins, subqueries beyond the supported owner pattern, or
+  roles other than `authenticated` are refused rather than guessed.
+- A generated package passing locally does not certify that a deployed project is configured the
+  same way.
+- The export is not a test runner, scheduler, or evidence store.
+
+## Verification evidence
+
+Checked on 2026-11-16 in this repository:
+
+- `npm test`: 38 tests passed, including SQL generation, escaping, role/JWT setup, unsupported
+  schemas, determinism, absence of secrets, and cleanup/rollback assertions.
+- `npm run typecheck`: passed.
+- `npm run build`: passed.
+- `supabase test db`: **not run**. The local environment used for this phase has no Supabase CLI,
+  Docker, or PostgreSQL client configured, and the brief requires an explicitly configured
+  disposable local environment before executing generated tests.

@@ -1,0 +1,991 @@
+import { hashString } from './engine';
+import type {
+  Identity,
+  ImportedColumn,
+  ImportedPolicy,
+  ImportedTable,
+  Operation,
+  Project,
+  Scenario,
+  Suite,
+} from './types';
+
+export const SUPABASE_CLI_VERSION = '3.1.0';
+export const PGTAP_VERSION = '1.3.4';
+export const DOCS_VERIFIED_ON = '2026-11-16';
+
+/**
+ * Deterministic identities used only inside generated local test packs.
+ * These UUIDs exist nowhere else and are inserted into auth.users in the
+ * test transaction, which is rolled back.
+ */
+export const IDENTITY_UUIDS: Record<string, string> = {
+  'user-a': '8f2a0000-0000-4000-8000-0000000000a1',
+  'user-b': '51c90000-0000-4000-8000-0000000000b1',
+  editor: 'ed170000-0000-4000-8000-0000000000e1',
+};
+
+/** A fixture row owned by someone other than the acting test identity. */
+export const OTHER_USER_UUID = '0ffe0000-0000-4000-8000-0000000000f1';
+
+export type ExclusionCode =
+  | 'project-not-imported'
+  | 'inventory-outdated'
+  | 'table-not-imported'
+  | 'columns-incomplete'
+  | 'rls-not-enabled'
+  | 'primary-key-unsupported'
+  | 'owner-not-provable'
+  | 'owner-column-ambiguous'
+  | 'deny-not-provable'
+  | 'restrictive-policy'
+  | 'fixture-column-unknown'
+  | 'foreign-key-unknown'
+  | 'delete-allow-unsupported'
+  | 'privileged-role'
+  | 'anon-grants-unknown'
+  | 'unknown-identity'
+  | 'identity-uuid-unknown';
+
+export interface GeneratedScenario {
+  scenarioId: string;
+  table: string;
+  operation: Operation;
+  identityId: string;
+  expected: Scenario['expected'];
+  assertion: string;
+}
+
+export interface ExcludedScenario {
+  scenarioId: string;
+  table: string;
+  operation: Operation;
+  identityId: string;
+  code: ExclusionCode;
+  reason: string;
+}
+
+export interface TestPackFile {
+  name: string;
+  contents: string;
+}
+
+export interface TestPackResult {
+  status: 'generated' | 'empty';
+  sqlFile: TestPackFile | null;
+  readme: TestPackFile;
+  generated: GeneratedScenario[];
+  excluded: ExcludedScenario[];
+  assertions: number;
+  provenance: {
+    projectId: string;
+    projectName: string;
+    suiteId: string;
+    suiteName: string;
+    inventoryImportedAt: string | null;
+    files: string[];
+    scenarioIds: string[];
+  };
+}
+
+export interface GenerateTestPackInput {
+  project: Project;
+  suite: Suite;
+  identities: Identity[];
+  scenarios: Scenario[];
+  scenarioIds: string[];
+}
+
+interface FixtureRow {
+  id: string;
+  ownerId: string;
+  insertSql: string;
+}
+
+interface Prepared {
+  scenario: Scenario;
+  table: ImportedTable;
+  ownerColumn: string;
+  ownerId: string;
+  fixtureRowId?: string;
+}
+
+function oneLine(value: string): string {
+  return value.replace(/[\u0000-\u001f\u007f]+/g, ' ').replace(/\s+/g, ' ').trim();
+}
+
+function commentText(value: string): string {
+  return oneLine(value).slice(0, 180);
+}
+
+function qIdent(value: string): string {
+  return `"${value.replace(/"/g, '""')}"`;
+}
+
+function qTable(table: ImportedTable): string {
+  return `${qIdent(table.schema)}.${qIdent(table.name)}`;
+}
+
+function qLiteral(value: string): string {
+  return `'${value.replace(/'/g, "''")}'`;
+}
+
+function wrapSql(body: string): string {
+  let tag = '$pgtap$';
+  let suffix = 0;
+  while (body.includes(tag)) {
+    suffix += 1;
+    tag = `$pgtap${suffix}$`;
+  }
+  return `${tag}${body}${tag}`;
+}
+
+function hexPad(value: number, length: number): string {
+  return (value >>> 0).toString(16).padStart(8, '0').slice(0, length);
+}
+
+function deterministicUuid(seed: string): string {
+  const a = hexPad(hashString(seed), 8);
+  const b = hexPad(hashString(`${seed}|b`), 8);
+  const c = hexPad(hashString(`${seed}|c`), 8);
+  const d = hexPad(hashString(`${seed}|d`), 8);
+  return `${a}-${b.slice(0, 4)}-4${b.slice(4, 7)}-8${c.slice(0, 3)}-${c.slice(3, 8)}${d.slice(0, 7)}`;
+}
+
+function identityEmail(id: string): string {
+  return `pgtap-${id.replace(/[^a-z0-9-]/gi, '-').toLowerCase()}@example.invalid`;
+}
+
+function normalizeType(type: string): string {
+  return type.replace(/\s+/g, ' ').trim().toLowerCase();
+}
+
+function isUuidColumn(column: ImportedColumn | undefined): boolean {
+  return Boolean(column && normalizeType(column.type) === 'uuid');
+}
+
+function policyApplies(policy: ImportedPolicy, operation: Operation): boolean {
+  if (policy.command !== 'ALL' && policy.command !== operation) return false;
+  return policy.roles.some((role) => {
+    const normalized = role.toUpperCase();
+    return normalized === 'PUBLIC' || normalized === 'AUTHENTICATED';
+  });
+}
+
+function ownerColumnFromExpression(expression: string | null): string | null {
+  if (!expression) return null;
+  let value = expression.trim();
+  while (value.startsWith('(') && value.endsWith(')')) {
+    let depth = 0;
+    let wraps = true;
+    for (let index = 0; index < value.length; index += 1) {
+      if (value[index] === '(') depth += 1;
+      if (value[index] === ')') depth -= 1;
+      if (depth === 0 && index < value.length - 1) {
+        wraps = false;
+        break;
+      }
+    }
+    if (!wraps) break;
+    value = value.slice(1, -1).trim();
+  }
+  const forward =
+    /^(?:[A-Za-z_][A-Za-z0-9_$]*\s*\.\s*)?(?:"([^"]+)"|([A-Za-z_][A-Za-z0-9_$]*))\s*=\s*auth\.uid\(\)$/i.exec(
+      value,
+    );
+  const reversed =
+    /^auth\.uid\(\)\s*=\s*(?:[A-Za-z_][A-Za-z0-9_$]*\s*\.\s*)?(?:"([^"]+)"|([A-Za-z_][A-Za-z0-9_$]*))$/i.exec(
+      value,
+    );
+  const match = forward ?? reversed;
+  if (!match) return null;
+  return match[1] ?? match[2].toLowerCase();
+}
+
+function expressionOwnerFor(policy: ImportedPolicy, operation: Operation): string | null {
+  if (operation === 'INSERT') return ownerColumnFromExpression(policy.withCheck);
+  return ownerColumnFromExpression(policy.using);
+}
+
+function ownerColumn(columnName: string, table: ImportedTable): ImportedColumn | undefined {
+  return (
+    table.columns.find((column) => column.name === columnName) ??
+    table.columns.find((column) => column.name.toLowerCase() === columnName.toLowerCase())
+  );
+}
+
+function policyOwnerCandidates(
+  policies: ImportedPolicy[],
+  operation: Operation,
+): string[] {
+  const names = new Set<string>();
+  for (const policy of policies) {
+    const name = expressionOwnerFor(policy, operation);
+    if (name) names.add(name);
+  }
+  return Array.from(names);
+}
+
+function isAuthUsersForeignKey(
+  table: ImportedTable,
+  column: ImportedColumn,
+): boolean {
+  return table.foreignKeys.some(
+    (foreign) =>
+      foreign.columns.length === 1 &&
+      foreign.columns[0] === column.name &&
+      foreign.referencedSchema === 'auth' &&
+      foreign.referencedTable === 'users' &&
+      foreign.referencedColumns.length === 1 &&
+      foreign.referencedColumns[0] === 'id',
+  );
+}
+
+function hasUnknownForeignKey(table: ImportedTable, column: ImportedColumn): boolean {
+  return table.foreignKeys.some(
+    (foreign) =>
+      foreign.columns.includes(column.name) &&
+      !(foreign.referencedSchema === 'auth' && foreign.referencedTable === 'users'),
+  );
+}
+
+function knownFixtureValue(
+  table: ImportedTable,
+  column: ImportedColumn,
+  rowId: string,
+  ownerId: string,
+  ownerColumnName: string,
+): string | null {
+  const type = normalizeType(column.type);
+  if (column.name === ownerColumnName) return qLiteral(ownerId);
+  if (column.name === table.primaryKey[0]) return qLiteral(rowId);
+  if (isAuthUsersForeignKey(table, column)) return qLiteral(OTHER_USER_UUID);
+  if (type === 'uuid') return qLiteral(deterministicUuid(`${table.displayName}|${column.name}|${rowId}`));
+  if (type === 'boolean' || type === 'bool') return 'false';
+  if (
+    type === 'smallint' ||
+    type === 'integer' ||
+    type === 'bigint' ||
+    type === 'int2' ||
+    type === 'int4' ||
+    type === 'int8' ||
+    type === 'numeric' ||
+    type === 'decimal' ||
+    type.startsWith('numeric(') ||
+    type.startsWith('decimal(') ||
+    type === 'real' ||
+    type === 'double precision' ||
+    type === 'money'
+  ) {
+    return '1';
+  }
+  if (type === 'text' || type.startsWith('character varying') || type.startsWith('varchar')) {
+    return qLiteral('fixture');
+  }
+  if (type.startsWith('character(') || type.startsWith('char(')) {
+    return qLiteral('fixture');
+  }
+  if (type === 'json' || type === 'jsonb') return qLiteral('{}');
+  if (
+    type.startsWith('timestamp') ||
+    type.startsWith('date') ||
+    type.startsWith('time')
+  ) {
+    return 'now()';
+  }
+  if (type === 'interval') return qLiteral('1 day');
+  return null;
+}
+
+function requiredColumns(table: ImportedTable, ownerColumnName: string): ImportedColumn[] {
+  return table.columns.filter(
+    (column) =>
+      column.name === ownerColumnName ||
+      column.name === table.primaryKey[0] ||
+      (!column.nullable && !column.hasDefault && !column.generated),
+  );
+}
+
+function tableExclusion(
+  table: ImportedTable | undefined,
+  ownerColumnName: string | null,
+): { code: ExclusionCode; reason: string } | null {
+  if (!table || !table.definedInFiles) {
+    return {
+      code: 'table-not-imported',
+      reason:
+        'The table is not fully defined by CREATE TABLE in the imported files, so columns and fixtures cannot be proven.',
+    };
+  }
+  if (!table.columnsComplete) {
+    return {
+      code: 'columns-incomplete',
+      reason:
+        'The imported table contains ALTER or column syntax that the static analyser cannot model, so fixture columns are incomplete.',
+    };
+  }
+  if (table.rls !== 'enabled') {
+    return {
+      code: 'rls-not-enabled',
+      reason: `RLS is ${table.rls === 'disabled' ? 'explicitly disabled' : 'not enabled'} in the imported files.`,
+    };
+  }
+  if (table.primaryKey.length !== 1) {
+    return {
+      code: 'primary-key-unsupported',
+      reason: 'Fixture rows require a single-column primary key declared in the imported files.',
+    };
+  }
+  const key = table.columns.find((column) => column.name === table.primaryKey[0]);
+  if (!isUuidColumn(key)) {
+    return {
+      code: 'primary-key-unsupported',
+      reason: 'Fixture rows require a UUID primary key so deterministic test IDs can be generated.',
+    };
+  }
+  if (!ownerColumnName) return null;
+  const owner = ownerColumn(ownerColumnName, table);
+  if (!owner || !isUuidColumn(owner)) {
+    return {
+      code: 'owner-not-provable',
+      reason: 'The ownership policy does not map to a UUID column on the imported table. Do not infer identity from user metadata.',
+    };
+  }
+  for (const column of requiredColumns(table, owner.name)) {
+    if (hasUnknownForeignKey(table, column)) {
+      return {
+        code: 'foreign-key-unknown',
+        reason: `Column ${column.name} references a table outside auth.users; the imported fixtures cannot satisfy that foreign key safely.`,
+      };
+    }
+    if (
+      knownFixtureValue(table, column, deterministicUuid('probe'), OTHER_USER_UUID, owner.name) ===
+      null
+    ) {
+      return {
+        code: 'fixture-column-unknown',
+        reason: `Column ${column.name} has type ${column.type}; no safe deterministic fixture value is known for it.`,
+      };
+    }
+  }
+  return null;
+}
+
+function baseOutcomeFor(table: ImportedTable, operation: Operation): ImportedPolicy[] {
+  return table.policies.filter(
+    (policy) =>
+      policy.mode === 'PERMISSIVE' && policyApplies(policy, operation),
+  );
+}
+
+function restrictiveFor(table: ImportedTable, operation: Operation): ImportedPolicy[] {
+  return table.policies.filter(
+    (policy) => policy.mode === 'RESTRICTIVE' && policyApplies(policy, operation),
+  );
+}
+
+function globalOwnerFor(table: ImportedTable): string | null {
+  const names = new Set<string>();
+  for (const operation of ['SELECT', 'INSERT', 'UPDATE', 'DELETE'] as const) {
+    for (const policy of baseOutcomeFor(table, operation)) {
+      const name = expressionOwnerFor(policy, operation);
+      if (name) names.add(name);
+    }
+  }
+  if (names.size !== 1) return null;
+  return Array.from(names)[0];
+}
+
+function buildAssertion(
+  scenario: Scenario,
+  table: ImportedTable,
+  targetRowId: string,
+  insertRowId: string,
+  insertOwnerId: string,
+  ownerColumnName: string,
+): string {
+  const qualified = qTable(table);
+  const key = qIdent(table.primaryKey[0]);
+  const prefix = `Scenario ${scenario.id}`;
+
+  if (scenario.operation === 'SELECT') {
+    if (scenario.expected === 'allow') {
+      const query = `select 'rls-ok'::text from ${qualified} where ${key} = ${qLiteral(targetRowId)}`;
+      return `select results_eq(\n  ${wrapSql(query)},\n  array['rls-ok'],\n  ${qLiteral(
+        `${prefix}: a permitted SELECT returns the fixture row.`,
+      )}\n);`;
+    }
+    const query = `select 1 from ${qualified} where ${key} = ${qLiteral(targetRowId)}`;
+    return `select is_empty(\n  ${wrapSql(query)},\n  ${qLiteral(
+      `${prefix}: a denied SELECT reveals no fixture row.`,
+    )}\n);`;
+  }
+
+  if (scenario.operation === 'UPDATE') {
+    const query = `update ${qualified} set ${key} = ${key} where ${key} = ${qLiteral(
+      targetRowId,
+    )} returning 1`;
+    if (scenario.expected === 'allow') {
+      return `select results_eq(\n  ${wrapSql(query)},\n  'values (1)',\n  ${qLiteral(
+        `${prefix}: a permitted UPDATE affects the owner row.`,
+      )}\n);`;
+    }
+    return `select is_empty(\n  ${wrapSql(query)},\n  ${qLiteral(
+      `${prefix}: a denied UPDATE affects no rows.`,
+    )}\n);`;
+  }
+
+  if (scenario.operation === 'DELETE') {
+    const query = `delete from ${qualified} where ${key} = ${qLiteral(targetRowId)} returning 1`;
+    return `select is_empty(\n  ${wrapSql(query)},\n  ${qLiteral(
+      `${prefix}: a denied DELETE affects no rows.`,
+    )}\n);`;
+  }
+
+  const owner = ownerColumn(ownerColumnName, table);
+  const insertColumns = requiredColumns(table, ownerColumnName);
+  const values = insertColumns.map((column) => {
+    const value = knownFixtureValue(
+      table,
+      column,
+      insertRowId,
+      insertOwnerId,
+      ownerColumnName,
+    );
+    return value ?? 'null';
+  });
+  const columnList = insertColumns.map((column) => qIdent(column.name)).join(', ');
+  const query = `insert into ${qualified} (${columnList}) values (${values.join(', ')}) returning 1`;
+  if (scenario.expected === 'allow') {
+    return `select results_eq(\n  ${wrapSql(query)},\n  'values (1)',\n  ${qLiteral(
+      `${prefix}: a permitted INSERT writes the owner row (${
+        owner?.name ?? ownerColumnName
+      } = current user).`,
+    )}\n);`;
+  }
+  return `select throws_ok(\n  ${wrapSql(query)},\n  '42501',\n  null,\n  ${qLiteral(
+    `${prefix}: a denied INSERT raises row-level security error 42501.`,
+  )}\n);`;
+}
+
+function slugify(value: string): string {
+  return value
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, 60) || 'test-pack';
+}
+
+function readmeFor(
+  input: GenerateTestPackInput,
+  pack: Omit<TestPackResult, 'readme'>,
+  fixtureLines: string[],
+  authLines: string[],
+): string {
+  const usedIdentities = Array.from(
+    new Set(pack.generated.map((item) => item.identityId)),
+  )
+    .map((id) => input.identities.find((identity) => identity.id === id))
+    .filter((identity): identity is Identity => Boolean(identity));
+
+  const generatedRows =
+    pack.generated.length === 0
+      ? '_None._'
+      : [
+          '| Scenario | Table | Operation | Test identity | Expected |',
+          '| --- | --- | --- | --- | --- |',
+          ...pack.generated.map(
+            (item) =>
+              `| ${oneLine(item.scenarioId).replace(/\|/g, '\\|')} | ${oneLine(
+                item.table,
+              ).replace(/\|/g, '\\|')} | ${item.operation} | ${item.identityId} | ${
+                item.expected
+              } |`,
+          ),
+        ].join('\n');
+
+  const excludedRows =
+    pack.excluded.length === 0
+      ? '_None._'
+      : pack.excluded
+          .map(
+            (item) =>
+              `- **${item.scenarioId}** (${item.operation} on ${item.table}, ${item.identityId}) — \`${item.code}\`: ${item.reason}`,
+          )
+          .join('\n');
+
+  const identityRows =
+    usedIdentities.length === 0
+      ? '_No authenticated identities were used._'
+      : [
+          '| Identity | JWT `sub` | Notes |',
+          '| --- | --- | --- |',
+          ...usedIdentities.map(
+            (identity) =>
+              `| ${identity.label} (\`${identity.id}\`) | \`${IDENTITY_UUIDS[identity.id]}\` | ${
+                identity.note
+              } |`,
+          ),
+          `| Fixture owner (other authenticated user) | \`${OTHER_USER_UUID}\` | Owns rows that must stay invisible to the acting identity. |`,
+        ].join('\n');
+
+  return `# pgTAP test pack — ${oneLine(input.project.name)} / ${oneLine(input.suite.name)}
+
+> **UNEXECUTED.** This file was generated statically from imported migration text and
+> scenarios. RLSpect Studio has not contacted a database, has not run these tests, and
+> has not recorded any pgTAP output. Do not treat this pack as evidence until you run it
+> locally and record the actual result.
+
+## Versions and supported local workflow
+
+- Generated against **Supabase CLI ${SUPABASE_CLI_VERSION}** (npm package \`supabase\`) and **pgTAP ${PGTAP_VERSION}**.
+- Documentation checked on ${DOCS_VERIFIED_ON}.
+- Default and only target: a **local Supabase development database** started by \`supabase start\`.
+- Apply the imported migrations locally (for example \`supabase db reset\`), then run \`supabase test db\`.
+- \`supabase test db\` discovers \`supabase/tests/*.sql\` and runs each file in its own transaction that is rolled back.
+- Do **not** point this pack at production, a hosted project, or a \`--remote\` target.
+
+## Prerequisites
+
+1. Docker and the Supabase CLI are installed locally.
+2. The local database schema matches the migration files named in this pack.
+3. The \`authenticated\` role has the table privileges required by the scenarios (SELECT,
+   INSERT, UPDATE, DELETE). Missing grants make tests fail; they never make a denied
+   check pass. This pack does not grant privileges.
+4. The test runner connects as a role that can insert into \`auth.users\` and bypass RLS
+   for fixture setup. The default \`postgres\` role used by \`supabase test db\` does this.
+
+## Provenance
+
+- Project: ${oneLine(input.project.name)} (\`${input.project.id}\`)
+- Suite: ${oneLine(input.suite.name)} (\`${input.suite.id}\`)
+- Inventory imported at: ${pack.provenance.inventoryImportedAt ?? 'not available'}
+- Source files: ${pack.provenance.files.map((file) => `\`${file}\``).join(', ') || 'none'}
+- Scenario IDs: ${pack.provenance.scenarioIds.map((id) => `\`${oneLine(id)}\``).join(', ') || 'none'}
+- Generated assertions: ${pack.assertions}
+
+## Test identities
+
+The tests use the JWT subject claim, not user-editable metadata. Each authenticated block
+sets \`role\` and \`request.jwt.claim.sub\` inside the transaction, then resets both.
+
+${identityRows}
+
+\`anon\` and \`service_role\` are never used to claim an RLS result:
+- \`anon\` checks are excluded unless anonymous table grants are known from the import; they
+  are not in this pack.
+- \`service_role\` bypasses RLS (BYPASSRLS), so any check under that role is excluded as
+  not applicable rather than reported as a pass.
+
+## Fixtures
+
+Fixtures run before the role switches and are removed by the final \`rollback\`.
+
+Auth users created in the transaction:
+${authLines.map((line) => `- ${line}`).join('\n') || '- _None._'}
+
+Fixture rows inserted:
+${fixtureLines.map((line) => `- ${line}`).join('\n') || '- _None._'}
+
+All fixture IDs are deterministic for this scenario set. Existing rows are not updated or
+deleted. \`auth.users\` inserts use \`on conflict (id) do nothing\` so a local user with the
+same ID is left untouched.
+
+## Expected results
+
+${generatedRows}
+
+## Cannot generate safely
+
+These scenarios were not emitted. The reason is shown verbatim instead of guessing at a
+test that could pass for the wrong reason.
+
+${excludedRows}
+
+## Cleanup and rollback
+
+- The file starts with \`begin;\` and ends with \`rollback;\`.
+- Any fixture rows, JWT settings, and row changes (including denied DELETE attempts) are
+  discarded with the transaction.
+- The generated SQL contains no \`commit\`, \`truncate\`, \`drop table\`, or fixture cleanup
+  against customer rows.
+- If an assertion fails, pgTAP still executes \`rollback\`; no fixture persists.
+
+## What these tests do not prove
+
+- Table or function grants, column privileges, triggers, defaults, constraints, or
+  application-level authorization.
+- Policies that depend on custom claims, roles other than \`authenticated\`, joins, or
+  functions are not modelled and are excluded rather than guessed.
+- Anonymous access, service-role access, and any hosted or production environment.
+- A passing local run does not prove production is configured the same way.
+
+## Recording actual output
+
+Run \`supabase test db\` locally and keep the pgTAP output with the pull request or audit
+record. This export is still labelled **UNEXECUTED** until real output is recorded; no
+pgTAP output is imported automatically in this phase.
+
+## Run
+
+\`\`\`bash
+supabase start
+supabase db reset
+supabase test db
+\`\`\`
+`;
+}
+
+export function generateTestPack(input: GenerateTestPackInput): TestPackResult {
+  const inventory = input.project.importedInventory;
+  const identityById = new Map(input.identities.map((identity) => [identity.id, identity]));
+  const selected: Scenario[] = [];
+  for (const id of input.scenarioIds) {
+    const found = input.scenarios.find((scenario) => scenario.id === id);
+    if (found) selected.push(found);
+  }
+
+  const generated: GeneratedScenario[] = [];
+  const excluded: ExcludedScenario[] = [];
+  const prepared: Prepared[] = [];
+
+  const exclude = (scenario: Scenario, code: ExclusionCode, reason: string) => {
+    excluded.push({
+      scenarioId: scenario.id,
+      table: scenario.table,
+      operation: scenario.operation,
+      identityId: scenario.identityId,
+      code,
+      reason,
+    });
+  };
+
+  for (const scenario of selected) {
+    const identity = identityById.get(scenario.identityId);
+    if (!identity) {
+      exclude(
+        scenario,
+        'unknown-identity',
+        'The scenario references an identity that is not configured in the studio.',
+      );
+      continue;
+    }
+    if (identity.kind === 'privileged') {
+      exclude(
+        scenario,
+        'privileged-role',
+        'service_role bypasses RLS. This check is excluded and not applicable to an RLS pass.',
+      );
+      continue;
+    }
+    if (identity.kind === 'anon') {
+      exclude(
+        scenario,
+        'anon-grants-unknown',
+        'Anonymous table grants and privileges are not in the static import, so an anon check cannot distinguish a grant denial from an RLS denial safely.',
+      );
+      continue;
+    }
+    if (!inventory || input.project.template !== 'imported') {
+      exclude(
+        scenario,
+        'project-not-imported',
+        'Only projects created from a static SQL import can produce a schema-aware pgTAP pack.',
+      );
+      continue;
+    }
+    if (inventory.version !== 2) {
+      exclude(
+        scenario,
+        'inventory-outdated',
+        'This inventory predates the fixture metadata version. Re-import the SQL files before generating tests.',
+      );
+      continue;
+    }
+    if (!IDENTITY_UUIDS[identity.id]) {
+      exclude(
+        scenario,
+        'identity-uuid-unknown',
+        'The authenticated identity has no deterministic test UUID, so a JWT subject cannot be set safely.',
+      );
+      continue;
+    }
+
+    const table = inventory.tables.find(
+      (item) => item.displayName === scenario.table || `${item.schema}.${item.name}` === scenario.table,
+    );
+    if (!table) {
+      exclude(
+        scenario,
+        'table-not-imported',
+        `The table ${scenario.table} is not present in the imported inventory.`,
+      );
+      continue;
+    }
+
+    const baseProblem = tableExclusion(table, null);
+    if (baseProblem) {
+      exclude(scenario, baseProblem.code, baseProblem.reason);
+      continue;
+    }
+
+    const policies = baseOutcomeFor(table, scenario.operation);
+    const restrictive = restrictiveFor(table, scenario.operation);
+    let ownerName: string | null = null;
+    if (scenario.expected === 'allow') {
+      if (scenario.operation === 'DELETE') {
+        exclude(
+          scenario,
+          'delete-allow-unsupported',
+          'Permitted DELETE assertions are not generated because deleting a fixture row could invalidate later assertions in the same transaction.',
+        );
+        continue;
+      }
+      if (restrictive.length > 0) {
+        exclude(
+          scenario,
+          'restrictive-policy',
+          'At least one applicable RESTRICTIVE policy could deny this operation; static analysis cannot prove the allow result.',
+        );
+        continue;
+      }
+      const candidates = policyOwnerCandidates(policies, scenario.operation);
+      if (candidates.length === 0) {
+        exclude(
+          scenario,
+          'owner-not-provable',
+          'No applicable permissive policy compares a table column with auth.uid(), so owner-scoped fixture rows cannot be generated.',
+        );
+        continue;
+      }
+      if (candidates.length > 1) {
+        exclude(
+          scenario,
+          'owner-column-ambiguous',
+          `Applicable policies reference more than one owner column (${candidates.join(', ')}); the fixture owner is ambiguous.`,
+        );
+        continue;
+      }
+      ownerName = candidates[0];
+      if (
+        scenario.operation === 'UPDATE' &&
+        policies.some((policy) => {
+          if (!policy.withCheck) return false;
+          const checkOwner = ownerColumnFromExpression(policy.withCheck);
+          return checkOwner !== ownerName;
+        })
+      ) {
+        exclude(
+          scenario,
+          'owner-not-provable',
+          'An applicable UPDATE policy uses a WITH CHECK expression that is not the same owner comparison, so a permitted write cannot be proven.',
+        );
+        continue;
+      }
+    } else {
+      if (policies.some((policy) => !expressionOwnerFor(policy, scenario.operation))) {
+        exclude(
+          scenario,
+          'deny-not-provable',
+          'An applicable permissive policy is not an owner comparison, so a different-owner fixture cannot prove this denial.',
+        );
+        continue;
+      }
+      ownerName =
+        policyOwnerCandidates(policies, scenario.operation)[0] ?? globalOwnerFor(table);
+      if (!ownerName) {
+        exclude(
+          scenario,
+          'owner-not-provable',
+          'No applicable policy maps rows to a UUID owner, so a cross-user fixture cannot be built safely.',
+        );
+        continue;
+      }
+    }
+
+    const tableProblem = tableExclusion(table, ownerName);
+    if (tableProblem) {
+      exclude(scenario, tableProblem.code, tableProblem.reason);
+      continue;
+    }
+    const owner = ownerColumn(ownerName, table);
+    if (!owner || !isUuidColumn(owner)) {
+      exclude(
+        scenario,
+        'owner-not-provable',
+        'The ownership policy does not map to a UUID column on the imported table.',
+      );
+      continue;
+    }
+
+    const currentUuid = IDENTITY_UUIDS[identity.id];
+    const rowOwner = scenario.expected === 'allow' ? currentUuid : OTHER_USER_UUID;
+    const fixtureRowId = deterministicUuid(`${table.displayName}|row|${rowOwner}`);
+    const insertRowId = deterministicUuid(`${table.displayName}|insert|${scenario.id}`);
+    const assertion = buildAssertion(
+      scenario,
+      table,
+      scenario.operation === 'INSERT' ? insertRowId : fixtureRowId,
+      insertRowId,
+      scenario.expected === 'allow' ? currentUuid : OTHER_USER_UUID,
+      owner.name,
+    );
+    generated.push({
+      scenarioId: scenario.id,
+      table: table.displayName,
+      operation: scenario.operation,
+      identityId: scenario.identityId,
+      expected: scenario.expected,
+      assertion,
+    });
+    prepared.push({
+      scenario,
+      table,
+      ownerColumn: owner.name,
+      ownerId: rowOwner,
+      ...(scenario.operation === 'INSERT' ? {} : { fixtureRowId }),
+    });
+  }
+
+  const provenance = {
+    projectId: input.project.id,
+    projectName: input.project.name,
+    suiteId: input.suite.id,
+    suiteName: input.suite.name,
+    inventoryImportedAt: inventory?.importedAt ?? null,
+    files: inventory?.files.map((file) => file.name) ?? [],
+    scenarioIds: selected.map((scenario) => scenario.id),
+  };
+
+  const base = {
+    status: generated.length > 0 ? ('generated' as const) : ('empty' as const),
+    sqlFile: null as TestPackFile | null,
+    generated,
+    excluded,
+    assertions: generated.length,
+    provenance,
+  };
+
+  const fixtureLines: string[] = [];
+  const authLines: string[] = [];
+  const authIds = new Set<string>([OTHER_USER_UUID]);
+  for (const item of prepared) authIds.add(IDENTITY_UUIDS[item.scenario.identityId]);
+  for (const uuid of Array.from(authIds).sort()) {
+    const id = Object.keys(IDENTITY_UUIDS).find((key) => IDENTITY_UUIDS[key] === uuid);
+    authLines.push(
+      `\`${uuid}\`${id ? ` (${id})` : ' (fixture owner)'} — ${identityEmail(id ?? 'fixture-owner')}`,
+    );
+  }
+
+  let sql = '';
+  if (generated.length > 0) {
+    const rowsByKey = new Map<string, FixtureRow>();
+    for (const item of prepared) {
+      if (!item.fixtureRowId) continue;
+      const key = `${item.table.displayName}|${item.ownerId}`;
+      if (rowsByKey.has(key)) continue;
+      const insertColumns = requiredColumns(item.table, item.ownerColumn);
+      const values = insertColumns.map(
+        (column) =>
+          knownFixtureValue(
+            item.table,
+            column,
+            item.fixtureRowId as string,
+            item.ownerId,
+            item.ownerColumn,
+          ) ?? 'null',
+      );
+      const sqlStatement = `insert into ${qTable(item.table)} (${insertColumns
+        .map((column) => qIdent(column.name))
+        .join(', ')}) values (${values.join(', ')});`;
+      rowsByKey.set(key, {
+        id: item.fixtureRowId,
+        ownerId: item.ownerId,
+        insertSql: sqlStatement,
+      });
+      fixtureLines.push(
+        `${item.table.displayName}: id \`${item.fixtureRowId}\`, owner \`${item.ownerId}\` — one deterministic isolated row.`,
+      );
+    }
+
+    const lines: string[] = [
+      '-- RLSpect Studio — generated pgTAP RLS test pack',
+      '-- UNEXECUTED. Generated statically; no database was contacted.',
+      '-- Local Supabase development database only. Never run against production.',
+      `-- Project: ${commentText(input.project.name)}`,
+      `-- Suite: ${commentText(input.suite.name)}`,
+      `-- Inventory imported at: ${provenance.inventoryImportedAt ?? 'not available'}`,
+      `-- Source files: ${provenance.files.map(commentText).join(', ') || 'none'}`,
+      `-- Scenario IDs: ${provenance.scenarioIds.map(commentText).join(', ') || 'none'}`,
+      `-- Versions: Supabase CLI ${SUPABASE_CLI_VERSION}, pgTAP ${PGTAP_VERSION} (verified ${DOCS_VERIFIED_ON}).`,
+      '',
+      'begin;',
+      '',
+      'create extension if not exists pgtap with schema extensions;',
+      '',
+      `select plan(${generated.length});`,
+      '',
+      '-- Fixtures run as the connection role before any role switch. The whole file rolls back.',
+      'insert into auth.users (id, email)',
+      'values',
+      Array.from(authIds)
+        .sort()
+        .map((uuid) => {
+          const id = Object.keys(IDENTITY_UUIDS).find((key) => IDENTITY_UUIDS[key] === uuid);
+          return `  (${qLiteral(uuid)}, ${qLiteral(identityEmail(id ?? 'fixture-owner'))})`;
+        })
+        .join(',\n') + '',
+      'on conflict (id) do nothing;',
+    ];
+    const rowStatements = Array.from(rowsByKey.values()).map((row) => row.insertSql);
+    if (rowStatements.length > 0) {
+      lines.push('', ...rowStatements);
+    }
+
+    let activeIdentity: string | null = null;
+    for (const item of prepared) {
+      if (item.scenario.identityId !== activeIdentity) {
+        activeIdentity = item.scenario.identityId;
+        const identity = identityById.get(activeIdentity);
+        lines.push(
+          '',
+          `-- ${commentText(identity?.label ?? activeIdentity)} (${commentText(activeIdentity)})`,
+          'reset role;',
+          'reset request.jwt.claim.sub;',
+          'set local role authenticated;',
+          `set local request.jwt.claim.sub = ${qLiteral(
+            IDENTITY_UUIDS[activeIdentity],
+          )};`,
+        );
+      }
+      lines.push('');
+      const assertion = generated.find(
+        (entry) => entry.scenarioId === item.scenario.id,
+      )?.assertion;
+      if (assertion) lines.push(assertion);
+    }
+
+    lines.push(
+      '',
+      'reset role;',
+      'reset request.jwt.claim.sub;',
+      '',
+      'select * from finish();',
+      'rollback;',
+      '',
+    );
+    sql = lines.join('\n');
+  }
+
+  const slug = `${slugify(input.suite.name)}-${slugify(input.project.name)}`.slice(0, 80);
+  const sqlFile: TestPackFile | null =
+    generated.length > 0
+      ? { name: `supabase/tests/${slug}_rls_test.sql`, contents: sql }
+      : null;
+  const readme = {
+    name: `supabase/tests/${slug}_README.md`,
+    contents: readmeFor(input, base, fixtureLines, authLines),
+  };
+
+  return { ...base, sqlFile, readme };
+}

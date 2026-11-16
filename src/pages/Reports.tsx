@@ -297,12 +297,16 @@ export function Reports() {
                   <dt>Status</dt>
                   <dd>Demo complete</dd>
                 </div>
+                <div>
+                  <dt>Execution mode</dt>
+                  <dd className="mono">{selectedRun.executionMode}</dd>
+                </div>
               </dl>
 
               <p className="report-warning">
-                <strong>Simulated report.</strong> All expected and observed values come from
-                fictional local demo data. No Supabase project, policy, credential or database was
-                contacted. This is not a security certification.
+                <strong>Simulated report.</strong> {selectedRun.provenance.description} All expected
+                and observed values are fictional. This is not a security certification and does not
+                prove that any system is safe.
               </p>
 
               {summary ? (
