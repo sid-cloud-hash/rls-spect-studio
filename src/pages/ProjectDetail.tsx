@@ -3,7 +3,8 @@ import { Link, useNavigate, useParams } from 'react-router-dom';
 import { PageHeader } from '../components/ui/PageHeader';
 import { Button } from '../components/ui/Button';
 import { Icon } from '../components/ui/Icon';
-import { DemoTag, PrivilegedNote } from '../components/ui/StatusPill';
+import { DemoTag, PrivilegedNote, StaticTag } from '../components/ui/StatusPill';
+import { RlsBadge } from '../components/workspace/PolicyCoverage';
 import { EmptyState } from '../components/ui/EmptyState';
 import { MissingRecord } from '../components/workspace/MissingRecord';
 import { NewSuiteModal } from '../components/workspace/NewSuiteModal';
@@ -91,12 +92,16 @@ export function ProjectDetail() {
       </div>
 
       <PageHeader
-        eyebrow={`Demo project · ${project.schema}`}
+        eyebrow={
+          project.template === 'imported'
+            ? `Imported static analysis · ${project.schema}`
+            : `Demo project · ${project.schema}`
+        }
         title={project.name}
         description={project.description}
         meta={
           <>
-            <DemoTag />
+            {project.template === 'imported' ? <StaticTag /> : <DemoTag />}
             <span className="mono">{project.schema}</span>
             <span>{pluralize(project.tables.length, 'table')}</span>
             <span>{pluralize(projectScenarios.length, 'check')}</span>
@@ -122,6 +127,12 @@ export function ProjectDetail() {
         }
         actions={
           <>
+            {project.template === 'imported' ? (
+              <Link to={`/app/inventory/${project.id}`} className="btn btn--secondary btn--md">
+                <Icon name="shield" size={17} />
+                <span>Open policy inventory</span>
+              </Link>
+            ) : null}
             <Button variant="secondary" icon="play" onClick={runAll}>
               Run project demo
             </Button>
@@ -156,13 +167,16 @@ export function ProjectDetail() {
           <section className="panel" aria-labelledby="schema-map-heading">
             <div className="panel__head panel__head--split">
               <div>
-                <p className="eyebrow">Fictional schema</p>
+                <p className="eyebrow">
+                  {project.template === 'imported' ? 'Imported schema metadata' : 'Fictional schema'}
+                </p>
                 <h2 className="panel__title" id="schema-map-heading">
                   Schema map
                 </h2>
                 <p className="panel__description">
-                  Declared demo metadata only. Column types and policy counts are author-written,
-                  not introspected from a database.
+                  {project.template === 'imported'
+                    ? 'Parsed from the supplied .sql files. RLS state reflects explicit statements only; absent statements are shown separately from disabled. Not runtime-tested.'
+                    : 'Declared demo metadata only. Column types and policy counts are author-written, not introspected from a database.'}
                 </p>
               </div>
               <Link to={`/app/matrix?project=${project.id}`} className="btn btn--ghost btn--sm">
@@ -187,9 +201,17 @@ export function ProjectDetail() {
                       </span>
                       <span className="schema-table__name mono">{table.name}</span>
                       <span className="schema-table__tags">
-                        <span className={table.rlsEnabled ? 'chip chip--good' : 'chip chip--warn'}>
-                          {table.rlsEnabled ? 'RLS enabled' : 'RLS off'}
-                        </span>
+                        {project.template === 'imported' ? (
+                          <RlsBadge
+                            state={
+                              table.rlsState ?? (table.rlsEnabled ? 'enabled' : 'not-found')
+                            }
+                          />
+                        ) : (
+                          <span className={table.rlsEnabled ? 'chip chip--good' : 'chip chip--warn'}>
+                            {table.rlsEnabled ? 'RLS enabled' : 'RLS off'}
+                          </span>
+                        )}
                         <span className="chip chip--muted">
                           {table.policyCount} {table.policyCount === 1 ? 'policy' : 'policies'}
                         </span>
