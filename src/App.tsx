@@ -2,10 +2,12 @@ import { useEffect } from 'react';
 import { BrowserRouter, Route, Routes, useLocation } from 'react-router-dom';
 import { AppLayout } from './components/workspace/AppLayout';
 import { Docs } from './pages/Docs';
+import { ImportMigrations } from './pages/ImportMigrations';
 import Landing from './pages/Landing';
 import { Matrix } from './pages/Matrix';
 import { NotFound } from './pages/NotFound';
 import Overview from './pages/Overview';
+import { PolicyImports, PolicyInventory } from './pages/PolicyInventory';
 import { ProjectDetail } from './pages/ProjectDetail';
 import { Projects } from './pages/Projects';
 import { Reports } from './pages/Reports';
@@ -40,6 +42,9 @@ export default function App() {
               <Route index element={<Overview />} />
               <Route path="projects" element={<Projects />} />
               <Route path="projects/:projectId" element={<ProjectDetail />} />
+              <Route path="import" element={<ImportMigrations />} />
+              <Route path="inventory" element={<PolicyImports />} />
+              <Route path="inventory/:projectId" element={<PolicyInventory />} />
               <Route path="suites" element={<Suites />} />
               <Route path="suites/:suiteId" element={<SuiteDetail />} />
               <Route path="matrix" element={<Matrix />} />

@@ -24,6 +24,8 @@ const navGroups: Array<{ label: string; items: NavItem[] }> = [
     items: [
       { to: '/app', label: 'Overview', icon: 'activity', end: true },
       { to: '/app/projects', label: 'Projects', icon: 'database' },
+      { to: '/app/import', label: 'Import migrations', icon: 'file' },
+      { to: '/app/inventory', label: 'Policy inventory', icon: 'shield' },
       { to: '/app/suites', label: 'Test suites', icon: 'layers' },
       { to: '/app/matrix', label: 'Access matrix', icon: 'grid' },
       { to: '/app/runs', label: 'Runs', icon: 'terminal' },
@@ -43,6 +45,8 @@ function useBreadcrumb(): string {
   const { pathname } = useLocation();
   if (pathname === '/app') return 'Overview';
   if (pathname.startsWith('/app/projects')) return 'Projects';
+  if (pathname.startsWith('/app/import')) return 'Import migrations';
+  if (pathname.startsWith('/app/inventory')) return 'Policy inventory';
   if (pathname.startsWith('/app/suites')) return 'Test suites';
   if (pathname.startsWith('/app/matrix')) return 'Access matrix';
   if (pathname.startsWith('/app/runs/')) return 'Run evidence';

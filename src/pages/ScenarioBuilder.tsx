@@ -44,15 +44,21 @@ export function ScenarioBuilder() {
       ? requestedSuite
       : initialSuites[0];
   const requestedTable = searchParams.get('table');
+  const requestedOperation = searchParams.get('operation');
   const initialTable =
     initialProject?.tables.find((table) => table.name === requestedTable)?.name ??
     initialProject?.tables[0]?.name ??
     '';
+  const initialOperation: Operation = OPERATIONS.some(
+    (operation) => operation.value === requestedOperation,
+  )
+    ? (requestedOperation as Operation)
+    : 'SELECT';
 
   const [projectId, setProjectId] = useState(initialProject?.id ?? '');
   const [suiteId, setSuiteId] = useState(initialSuite?.id ?? '');
   const [table, setTable] = useState(initialTable);
-  const [operation, setOperation] = useState<Operation>('SELECT');
+  const [operation, setOperation] = useState<Operation>(initialOperation);
   const [identityId, setIdentityId] = useState(TESTABLE_IDENTITIES[0].id);
   const [expected, setExpected] = useState<'allow' | 'deny'>('deny');
   const [rationale, setRationale] = useState('');
@@ -284,7 +290,11 @@ export function ScenarioBuilder() {
               >
                 {project.tables.map((item) => (
                   <option key={item.name} value={item.name}>
-                    {project.schema}.{item.name} · {item.policyCount} fictional policies
+                    {project.template === 'imported'
+                      ? item.name
+                      : `${project.schema}.${item.name}`}{' '}
+                    · {item.policyCount}{' '}
+                    {project.template === 'imported' ? 'imported policies' : 'fictional policies'}
                   </option>
                 ))}
               </select>
@@ -294,7 +304,9 @@ export function ScenarioBuilder() {
                 </p>
               ) : (
                 <p className="field-hint" id="scenario-table-hint">
-                  Names and policy counts are demo metadata, not a live schema.
+                  {project.template === 'imported'
+                    ? 'Table and policy counts come from the static migration import, not a live schema.'
+                    : 'Names and policy counts are demo metadata, not a live schema.'}
                 </p>
               )}
             </div>
@@ -509,7 +521,7 @@ export function ScenarioBuilder() {
               <div>
                 <dt>Object</dt>
                 <dd className="mono">
-                  {project.schema}.{table || '—'}
+                  {project.template === 'imported' ? table : `${project.schema}.${table || '—'}`}
                 </dd>
               </div>
               <div>
@@ -547,8 +559,9 @@ export function ScenarioBuilder() {
             <div className="preview-note">
               <Icon name="info" size={16} />
               <p>
-                A new check begins untested. A demo run later fills a deterministic simulated
-                observation; unknown or weak evidence resolves to review, never safe.
+                {project.template === 'imported'
+                  ? 'This check targets a table from a static import. The inventory is not runtime evidence; a later demo run is simulated, labelled DEMO, and remains a separate claim.'
+                  : 'A new check begins untested. A demo run later fills a deterministic simulated observation; unknown or weak evidence resolves to review, never safe.'}
               </p>
             </div>
           </div>

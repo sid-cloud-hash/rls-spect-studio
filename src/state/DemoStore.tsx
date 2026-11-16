@@ -16,6 +16,7 @@ import {
 import { prepareDemoRun } from '../lib/engine';
 import type {
   DemoState,
+  ImportedInventory,
   Operation,
   Project,
   Run,
@@ -56,6 +57,11 @@ interface DemoContextValue {
   setActiveProject: (projectId: string) => void;
   updateSettings: (patch: Partial<Settings>) => void;
   createProject: (input: CreateProjectInput) => { project: Project; suite: Suite };
+  createImportedProject: (
+    inventory: ImportedInventory,
+    name: string,
+  ) => { project: Project; suite: Suite };
+  deleteImportedProject: (projectId: string) => void;
   createSuite: (input: CreateSuiteInput) => Suite;
   createScenario: (input: CreateScenarioInput) => Scenario;
   toggleFlag: (scenarioId: string) => void;
@@ -228,6 +234,71 @@ export function DemoProvider({ children }: { children: ReactNode }) {
     return { project, suite };
   }, []);
 
+  const createImportedProject = useCallback((inventory: ImportedInventory, name: string) => {
+    const createdAt = new Date().toISOString();
+    const schemas = Array.from(new Set(inventory.tables.map((table) => table.schema))).sort();
+    const project: Project = {
+      id: createId('proj', `${schemas[0] ?? 'imported'}-sql`),
+      name: name.trim() || 'Imported policy set',
+      schema: schemas.length === 0 ? 'no tables' : schemas.join(', '),
+      description: `Static policy import from ${inventory.files.length} .sql file${
+        inventory.files.length === 1 ? '' : 's'
+      }. Parsed locally; no database was contacted and no policy was runtime-tested.`,
+      template: 'imported',
+      tables: inventory.tables.map((table) => ({
+        name: table.displayName,
+        schema: table.schema,
+        columns: table.columns.map((column) => ({ ...column })),
+        policyCount: table.policies.length,
+        rlsEnabled: table.rls === 'enabled',
+        rlsState: table.rls,
+        note: !table.definedInFiles
+          ? 'Referenced by a policy, but no CREATE TABLE was found in the supplied files.'
+          : table.rls === 'enabled'
+            ? 'RLS is enabled in the supplied files. This is static metadata, not a runtime result.'
+            : table.rls === 'disabled'
+              ? 'RLS is explicitly disabled in the supplied files.'
+              : 'No ENABLE/DISABLE ROW LEVEL SECURITY statement was found in the supplied files.',
+      })),
+      createdAt,
+      importedInventory: inventory,
+    };
+    const suite: Suite = {
+      id: createId('suite', `${project.name}-checks`),
+      projectId: project.id,
+      name: 'Imported checks',
+      description:
+        'Suggested checks for the imported policy inventory. Suggestions only — run the local demo to produce clearly labelled simulated observations.',
+      createdAt,
+    };
+    setState((current) => ({
+      ...current,
+      projects: [...current.projects, project],
+      suites: [...current.suites, suite],
+      activeProjectId: project.id,
+    }));
+    return { project, suite };
+  }, []);
+
+  const deleteImportedProject = useCallback((projectId: string) => {
+    setState((current) => {
+      const target = current.projects.find((project) => project.id === projectId);
+      if (!target || target.template !== 'imported') return current;
+      const projects = current.projects.filter((project) => project.id !== projectId);
+      return {
+        ...current,
+        projects,
+        suites: current.suites.filter((suite) => suite.projectId !== projectId),
+        scenarios: current.scenarios.filter((scenario) => scenario.projectId !== projectId),
+        runs: current.runs.filter((run) => run.projectId !== projectId),
+        activeProjectId:
+          current.activeProjectId === projectId
+            ? (projects[0]?.id ?? '')
+            : current.activeProjectId,
+      };
+    });
+  }, []);
+
   const createSuite = useCallback((input: CreateSuiteInput) => {
     const suite: Suite = {
       id: createId('suite', input.name),
@@ -365,6 +436,8 @@ export function DemoProvider({ children }: { children: ReactNode }) {
       setActiveProject,
       updateSettings,
       createProject,
+      createImportedProject,
+      deleteImportedProject,
       createSuite,
       createScenario,
       toggleFlag,
@@ -377,6 +450,8 @@ export function DemoProvider({ children }: { children: ReactNode }) {
       setActiveProject,
       updateSettings,
       createProject,
+      createImportedProject,
+      deleteImportedProject,
       createSuite,
       createScenario,
       toggleFlag,

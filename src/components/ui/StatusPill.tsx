@@ -33,6 +33,14 @@ export function DemoTag({ className, label = 'DEMO' }: { className?: string; lab
   );
 }
 
+export function StaticTag({ label = 'STATIC IMPORT' }: { label?: string }) {
+  return (
+    <span className="static-tag" title="Parsed from supplied .sql files. Not a runtime RLS test.">
+      {label}
+    </span>
+  );
+}
+
 export function PrivilegedNote() {
   return (
     <span className="privileged-note">

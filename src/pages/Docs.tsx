@@ -1,7 +1,7 @@
 import { Link } from 'react-router-dom';
 import { PageHeader } from '../components/ui/PageHeader';
 import { Icon } from '../components/ui/Icon';
-import { DemoTag, PrivilegedNote } from '../components/ui/StatusPill';
+import { DemoTag, PrivilegedNote, StaticTag } from '../components/ui/StatusPill';
 import { useDocumentTitle } from '../lib/useDocumentTitle';
 
 export function Docs() {
@@ -16,12 +16,13 @@ export function Docs() {
             Read the workbench <em className="serif-italic">honestly.</em>
           </>
         }
-        description="What RLSpect Studio does, how demo outcomes are classified, and the limits you should keep in view. Phase 1 is a local prototype with fictional data."
+        description="What RLSpect Studio does, how demo outcomes are classified, and the limits you should keep in view. The workbench is a local prototype with fictional demo data plus a static SQL import extension."
         meta={
           <>
             <DemoTag />
-            <span>Phase 1 · no live connections</span>
-            <span>No certification claims</span>
+            <StaticTag />
+            <span>No live connections</span>
+            <span>No SQL execution</span>
           </>
         }
         actions={
@@ -43,6 +44,7 @@ export function Docs() {
           <p className="eyebrow">On this page</p>
           <a href="#start">Start with intent</a>
           <a href="#workflow">The workflow</a>
+          <a href="#sql-import">SQL import (static)</a>
           <a href="#rules">How outcomes are decided</a>
           <a href="#states">Matrix states</a>
           <a href="#service-role">Service role</a>
@@ -63,9 +65,10 @@ export function Docs() {
               system is secure.
             </p>
             <p>
-              Every project, table, policy count, identity and result in this build is fictional
-              demo data stored in your browser. No Supabase credentials, SQL execution or network
-              scanning exists in Phase 1.
+              Demo projects, tables, identities and run outcomes are fictional and stored in your
+              browser. Separately, the static SQL import reads migration files you choose and builds
+              a local inventory of declared tables, RLS state and policies. Imported metadata is not
+              a runtime test.
             </p>
             <div className="doc-cards">
               <Link to="/app/projects" className="doc-card">
@@ -95,6 +98,16 @@ export function Docs() {
                 <span>
                   <strong>Build a demo report</strong>
                   <small>Print to PDF or download standalone HTML.</small>
+                </span>
+                <Icon name="arrow-right" size={15} />
+              </Link>
+              <Link to="/app/import" className="doc-card">
+                <span className="doc-card__icon">
+                  <Icon name="file" size={18} />
+                </span>
+                <span>
+                  <strong>Import migrations</strong>
+                  <small>Parse .sql files into a static policy inventory.</small>
                 </span>
                 <Icon name="arrow-right" size={15} />
               </Link>
@@ -141,6 +154,45 @@ export function Docs() {
                 </div>
               </li>
             </ol>
+          </section>
+
+          <section id="sql-import" className="doc-section" aria-labelledby="docs-import-title">
+            <p className="eyebrow">Static extension</p>
+            <h2 id="docs-import-title">Import migrations without touching a database</h2>
+            <p>
+              The <Link to="/app/import">Import migrations</Link> flow reads one or more PostgreSQL
+              or Supabase <span className="mono">.sql</span> files with the browser File API, then
+              parses them locally with a small rule-based parser. Files are never uploaded,
+              executed, sent to an AI service or written to a database. Unsupported syntax is
+              surfaced as “needs review” instead of being guessed.
+            </p>
+            <p>
+              The inventory captures <span className="mono">CREATE TABLE</span>, explicit{' '}
+              <span className="mono">ENABLE</span>/<span className="mono">DISABLE ROW LEVEL SECURITY</span>,
+              and <span className="mono">CREATE</span>/<span className="mono">ALTER</span>/
+              <span className="mono">DROP POLICY</span> in file order. Policies keep their command,
+              roles, permissive or restrictive mode, <span className="mono">USING</span> and{' '}
+              <span className="mono">WITH CHECK</span> expressions, plus file and statement
+              locations. Long expressions are truncated and marked.
+            </p>
+            <div className="callout callout--review">
+              <Icon name="alert" size={18} />
+              <div>
+                <p>
+                  RLS states are deliberately three-way: <strong>enabled in files</strong>,{' '}
+                  <strong>explicitly disabled in files</strong>, or <strong>no RLS statement found</strong>.
+                  “Not found” is not the same as disabled, and an incomplete migration set can make
+                  a table look missing. A static policy inventory is not a runtime RLS test.
+                </p>
+              </div>
+            </div>
+            <ul className="doc-list">
+              <li>Limits: 20 files, 512 KB per file, 2 MB total; binary, oversized and non-.sql files are rejected.</li>
+              <li>Only parsed metadata is saved. Raw SQL is discarded; delete the inventory or reset the demo to remove local metadata.</li>
+              <li>Operation coverage hints come from policy commands. A missing policy is not proof of a vulnerability, and UPDATE additionally depends on SELECT visibility and <span className="mono">WITH CHECK</span>.</li>
+              <li>“Suggested tests” open the scenario builder as unverified expected access. Any later run remains a separate, clearly labelled DEMO simulation.</li>
+              <li>The parser is intentionally conservative and does not cover every PostgreSQL statement or expression construct. Review warnings before relying on an inventory.</li>
+            </ul>
           </section>
 
           <section id="rules" className="doc-section" aria-labelledby="docs-rules-title">
@@ -321,11 +373,12 @@ export function Docs() {
             <p className="eyebrow">06 · Data & privacy</p>
             <h2 id="docs-privacy-title">Everything stays in this browser</h2>
             <ul className="doc-list">
-              <li>Demo projects, scenarios, runs and preferences are stored in local storage under <span className="mono">rls-spect-studio:v1</span>.</li>
-              <li>No Supabase credentials, AI API keys, payment provider or backend integration exists in Phase 1.</li>
+              <li>Demo projects, scenarios, runs and preferences are stored in local storage under <span className="mono">rls-spect-studio:v1</span>. Imported policy inventories use the same local key, but only parsed metadata and source locations are stored.</li>
+              <li>Imported <span className="mono">.sql</span> files are read locally by the browser. Raw file text is not persisted after parsing; only inventory metadata is saved.</li>
+              <li>No Supabase credentials, AI API keys, payment provider or backend integration exists in this build.</li>
               <li>No network scan, SQL execution, authentication or user-uploaded code execution occurs.</li>
               <li>The only network requests are for the app’s static assets and web fonts when available.</li>
-              <li>Disable “Remember demo changes” in Settings to stop persisting state, or reset the demo to restore fixtures.</li>
+              <li>Disable “Remember demo changes” in Settings to stop persisting state, delete an imported inventory from its detail page, or reset the demo to restore fixtures.</li>
               <li>Reports download locally. They are not uploaded to a reporting service.</li>
             </ul>
           </section>
@@ -352,14 +405,18 @@ export function Docs() {
               <Icon name="alert" size={18} />
               <div>
                 <p>
-                  There is no Supabase connection, schema import, SQL generation, authentication or
-                  live RLS execution. Results are deterministic simulations from fictional
-                  fixtures. Do not use them as a security assurance for a real system.
+                  There is no Supabase connection, authentication or live RLS execution. Demo
+                  results are deterministic simulations from fictional fixtures. Static migration
+                  import parses text only; it does not execute SQL, validate PostgreSQL syntax fully
+                  or prove runtime policy behaviour. Do not use either feature as a security
+                  assurance for a real system.
                 </p>
               </div>
             </div>
             <ul className="doc-list">
-              <li>Schema metadata is authored demo content, not introspected.</li>
+              <li>Demo project metadata is authored content, not introspected.</li>
+              <li>Imported inventories reflect only the supplied files; missing migrations produce incomplete results.</li>
+              <li>The SQL parser supports a conservative subset and flags unsupported statements for review.</li>
               <li>Run observations are seeded simulations; they do not execute queries.</li>
               <li>Reports are local HTML and print output, not signed or certified artifacts.</li>
               <li>Identity labels are fictional; no JWT or auth session is created.</li>
@@ -398,6 +455,22 @@ export function Docs() {
                   Service role bypasses RLS, so it cannot act as a normal test identity. Existing
                   service-role examples remain visible as privileged, untested or not-applicable
                   context and are excluded from agreement.
+                </p>
+              </details>
+              <details>
+                <summary>Does importing migrations test my policies?</summary>
+                <p>
+                  No. The importer performs static text analysis of the files you select. It never
+                  connects to a database or executes SQL. An inventory can show what the files
+                  declare, but not whether those policies behave correctly at runtime.
+                </p>
+              </details>
+              <details>
+                <summary>Can a missing policy in the inventory be called vulnerable?</summary>
+                <p>
+                  No. A missing statement may mean the migration set is incomplete, the policy lives
+                  in another file, or the parser could not read the syntax. Coverage hints are
+                  prompts for investigation, not vulnerability findings.
                 </p>
               </details>
               <details>

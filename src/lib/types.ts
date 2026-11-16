@@ -6,6 +6,12 @@ export type ObservedResult = 'allow' | 'deny' | 'unknown' | 'not-run' | 'privile
 
 export type EvidenceTier = 'strong' | 'partial' | 'none';
 
+export type ImportedRlsState = 'enabled' | 'disabled' | 'not-found';
+
+export type ImportedPolicyCommand = 'ALL' | 'SELECT' | 'INSERT' | 'UPDATE' | 'DELETE';
+
+export type ImportedPolicyMode = 'PERMISSIVE' | 'RESTRICTIVE';
+
 /** A test outcome — never a security verdict. */
 export type Outcome = 'pass' | 'fail' | 'review' | 'not-tested' | 'privileged';
 
@@ -39,6 +45,8 @@ export interface TableDefinition {
   policyCount: number;
   rlsEnabled: boolean;
   note?: string;
+  schema?: string;
+  rlsState?: ImportedRlsState;
 }
 
 export interface Project {
@@ -46,9 +54,10 @@ export interface Project {
   name: string;
   schema: string;
   description: string;
-  template: 'commerce' | 'editorial' | 'customer' | 'content' | 'blank';
+  template: 'commerce' | 'editorial' | 'customer' | 'content' | 'blank' | 'imported';
   tables: TableDefinition[];
   createdAt: string;
+  importedInventory?: ImportedInventory;
 }
 
 export interface Suite {
@@ -128,4 +137,102 @@ export interface RunSummary {
   observed: number;
   agreementPct: number;
   total: number;
+}
+
+export interface SourceLocation {
+  file: string;
+  line: number;
+  statement: number;
+}
+
+export interface ImportedColumn {
+  name: string;
+  type: string;
+}
+
+export interface ImportedPolicyEvent {
+  action: 'created' | 'altered' | 'renamed' | 'dropped';
+  policyName: string;
+  schema: string;
+  table: string;
+  location: SourceLocation;
+  note: string;
+}
+
+export interface ImportedPolicy {
+  id: string;
+  schema: string;
+  table: string;
+  name: string;
+  command: ImportedPolicyCommand;
+  roles: string[];
+  mode: ImportedPolicyMode;
+  using: string | null;
+  withCheck: string | null;
+  expressionsTruncated: boolean;
+  location: SourceLocation;
+}
+
+export interface ImportedTable {
+  schema: string;
+  name: string;
+  displayName: string;
+  columns: ImportedColumn[];
+  rls: ImportedRlsState;
+  rlsLocations: SourceLocation[];
+  definedInFiles: boolean;
+  policies: ImportedPolicy[];
+  locations: SourceLocation[];
+}
+
+export type ImportedStatementStatus = 'parsed' | 'warning' | 'unsupported';
+
+export interface ImportedStatement {
+  location: SourceLocation;
+  kind: string;
+  status: ImportedStatementStatus;
+  summary: string;
+}
+
+export interface ImportedFileInfo {
+  name: string;
+  size: number;
+  statements: number;
+}
+
+export interface ImportedInventory {
+  version: 1;
+  importedAt: string;
+  files: ImportedFileInfo[];
+  tables: ImportedTable[];
+  policyEvents: ImportedPolicyEvent[];
+  statements: ImportedStatement[];
+  warnings: string[];
+  stats: {
+    totalStatements: number;
+    parsed: number;
+    needsReview: number;
+    tables: number;
+    policies: number;
+    incompleteTables: number;
+  };
+}
+
+export interface MigrationFileInput {
+  name: string;
+  size: number;
+  text: string;
+}
+
+export interface ParseMigrationResult {
+  inventory: ImportedInventory | null;
+  errors: string[];
+}
+
+export interface PolicySuggestion {
+  operation: Operation;
+  covered: boolean;
+  policyCount: number;
+  hint: string;
+  caveat?: string;
 }
