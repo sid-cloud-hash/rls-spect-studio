@@ -8,7 +8,7 @@ import { StaticTag } from '../components/ui/StatusPill';
 import { IDENTITIES, IDENTITY_BY_ID } from '../data/fixtures';
 import { cx } from '../lib/cx';
 import { formatDateTime } from '../lib/format';
-import { generateTestPack, type TestPackFile, type TestPackResult } from '../lib/pgtap';
+import { generateTestPack, DOCS_VERIFIED_ON, PGTAP_VERSION, SUPABASE_CLI_VERSION, type TestPackFile, type TestPackResult } from '../lib/pgtap';
 import { useDocumentTitle } from '../lib/useDocumentTitle';
 import { useDemo } from '../state/DemoStore';
 import { useToast } from '../state/ToastProvider';
@@ -183,7 +183,8 @@ export function TestPack() {
             <StaticTag label="STATIC EXPORT" />
             <span className="chip chip--warn">UNEXECUTED</span>
             <span className="small muted">
-              Supabase CLI 3.1.0 · pgTAP 1.3.4 · verified 2026-11-16
+              Supabase CLI {SUPABASE_CLI_VERSION} · pgTAP {PGTAP_VERSION} · verified{' '}
+              {DOCS_VERIFIED_ON}
             </span>
           </>
         }

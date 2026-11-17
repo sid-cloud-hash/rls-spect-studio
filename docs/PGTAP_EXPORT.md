@@ -8,12 +8,12 @@ conditions under which a scenario is refused.
 
 ## Verified versions and references
 
-Documentation and package metadata were checked on **2026-11-16**.
+Documentation and package metadata were checked on **2026-11-17**.
 
 | Component | Version used in generated headers | Role |
 | --- | --- | --- |
 | Supabase CLI | `3.1.0` | Runs `supabase test db` against the local stack |
-| pgTAP | `1.3.4` | SQL assertion framework installed by the local Supabase stack |
+| pgTAP | `1.3.3` | SQL assertion framework installed by the local Supabase stack |
 
 References used for the transaction and identity pattern:
 
@@ -113,6 +113,9 @@ rollback;
 
 - Role and JWT claim are set with `set local` inside the transaction and cleared after each
   identity block.
+- Cross-user deny fixtures are owned by the other configured authenticated identity (a fixed
+  UUID), so each deny check compares two different users. The synthetic fixture owner is only a
+  fallback for identities without a configured counterpart.
 - Assertions use `results_eq`, `is_empty`, and `throws_ok(..., '42501', ...)`.
 - Fixture identifiers are derived deterministically from the scenario and table names, so the
   same inputs produce the same file.
@@ -177,12 +180,17 @@ Generated SQL is not evidence until you run it. Suggested process:
 
 ## Verification evidence
 
-Checked on 2026-11-16 in this repository:
+Checked on **2026-11-17** in this repository:
 
-- `npm test`: 38 tests passed, including SQL generation, escaping, role/JWT setup, unsupported
+- `npm test`: 89 tests passed, including SQL generation, escaping, role/JWT setup, unsupported
   schemas, determinism, absence of secrets, and cleanup/rollback assertions.
 - `npm run typecheck`: passed.
 - `npm run build`: passed.
-- `supabase test db`: **not run**. The local environment used for this phase has no Supabase CLI,
-  Docker, or PostgreSQL client configured, and the brief requires an explicitly configured
-  disposable local environment before executing generated tests.
+- `supabase test db` (Supabase CLI 3.1.0, PostgreSQL 17.11, pgTAP 1.3.3) against a disposable
+  local stack: `Files=1, Tests=7`, `Result: PASS`. All seven ownership cases (A–G) passed, and a
+  deliberately inverted copy of case B was reported as `not ok` with `Result: FAIL`.
+- `.github/workflows/pgtap-e2e.yml` repeats the run on GitHub-hosted Ubuntu runners.
+
+The application still never runs the pack. See
+[docs/PGTAP_INTEGRATION_TESTING.md](PGTAP_INTEGRATION_TESTING.md) for the harness architecture,
+the generated file, and the recorded output.

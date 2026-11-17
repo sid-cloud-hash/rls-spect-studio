@@ -1,0 +1,106 @@
+-- RLSpect Studio — generated pgTAP RLS test pack
+-- UNEXECUTED. Generated statically; no database was contacted.
+-- Local Supabase development database only. Never run against production.
+-- Project: E2E tasks
+-- Suite: E2E task isolation
+-- Inventory imported at: 2026-11-17T00:00:00.000Z
+-- Source files: 20261117090000_tasks_e2e.sql
+-- Scenario IDs: e2e-case-a, e2e-case-b, e2e-case-c, e2e-case-d, e2e-case-e, e2e-case-f, e2e-case-g
+-- Versions: Supabase CLI 3.1.0, pgTAP 1.3.3 (verified 2026-11-17).
+
+begin;
+
+create extension if not exists pgtap with schema extensions;
+
+select plan(7);
+
+-- Fixtures run as the connection role before any role switch. The whole file rolls back.
+insert into auth.users (id, email)
+values
+  ('51c90000-0000-4000-8000-0000000000b1', 'pgtap-user-b@example.invalid'),
+  ('8f2a0000-0000-4000-8000-0000000000a1', 'pgtap-user-a@example.invalid')
+on conflict (id) do nothing;
+
+insert into "public"."tasks" ("id", "owner_id", "title") values ('4637c8a6-6e4d-474a-86f4-d76376c4d717', '8f2a0000-0000-4000-8000-0000000000a1', 'fixture');
+
+-- User A · Ana Ruiz (user-a)
+reset role;
+reset request.jwt.claim.sub;
+set local role authenticated;
+set local request.jwt.claim.sub = '8f2a0000-0000-4000-8000-0000000000a1';
+
+select results_eq(
+  $pgtap$select 'rls-ok'::text from "public"."tasks" where "id" = '4637c8a6-6e4d-474a-86f4-d76376c4d717'$pgtap$,
+  array['rls-ok'],
+  'Scenario e2e-case-a: a permitted SELECT returns the fixture row.'
+);
+
+-- User B · Ben Ito (user-b)
+reset role;
+reset request.jwt.claim.sub;
+set local role authenticated;
+set local request.jwt.claim.sub = '51c90000-0000-4000-8000-0000000000b1';
+
+select is_empty(
+  $pgtap$select 1 from "public"."tasks" where "id" = '4637c8a6-6e4d-474a-86f4-d76376c4d717'$pgtap$,
+  'Scenario e2e-case-b: a denied SELECT reveals no fixture row.'
+);
+
+-- User A · Ana Ruiz (user-a)
+reset role;
+reset request.jwt.claim.sub;
+set local role authenticated;
+set local request.jwt.claim.sub = '8f2a0000-0000-4000-8000-0000000000a1';
+
+select results_eq(
+  $pgtap$insert into "public"."tasks" ("id", "owner_id", "title") values ('6dd4388b-2d1e-4e41-82c1-ee282271edaa', '8f2a0000-0000-4000-8000-0000000000a1', 'fixture') returning 1$pgtap$,
+  'values (1)',
+  'Scenario e2e-case-c: a permitted INSERT writes the owner row (owner_id = current user).'
+);
+
+-- User B · Ben Ito (user-b)
+reset role;
+reset request.jwt.claim.sub;
+set local role authenticated;
+set local request.jwt.claim.sub = '51c90000-0000-4000-8000-0000000000b1';
+
+select throws_ok(
+  $pgtap$insert into "public"."tasks" ("id", "owner_id", "title") values ('72d4406a-21c4-4f44-822c-4f5d327c4fdb', '8f2a0000-0000-4000-8000-0000000000a1', 'fixture') returning 1$pgtap$,
+  '42501',
+  null,
+  'Scenario e2e-case-d: a denied INSERT raises row-level security error 42501.'
+);
+
+-- User A · Ana Ruiz (user-a)
+reset role;
+reset request.jwt.claim.sub;
+set local role authenticated;
+set local request.jwt.claim.sub = '8f2a0000-0000-4000-8000-0000000000a1';
+
+select results_eq(
+  $pgtap$update "public"."tasks" set "id" = "id" where "id" = '4637c8a6-6e4d-474a-86f4-d76376c4d717' returning 1$pgtap$,
+  'values (1)',
+  'Scenario e2e-case-e: a permitted UPDATE affects the owner row.'
+);
+
+-- User B · Ben Ito (user-b)
+reset role;
+reset request.jwt.claim.sub;
+set local role authenticated;
+set local request.jwt.claim.sub = '51c90000-0000-4000-8000-0000000000b1';
+
+select is_empty(
+  $pgtap$update "public"."tasks" set "id" = "id" where "id" = '4637c8a6-6e4d-474a-86f4-d76376c4d717' returning 1$pgtap$,
+  'Scenario e2e-case-f: a denied UPDATE affects no rows.'
+);
+
+select is_empty(
+  $pgtap$delete from "public"."tasks" where "id" = '4637c8a6-6e4d-474a-86f4-d76376c4d717' returning 1$pgtap$,
+  'Scenario e2e-case-g: a denied DELETE affects no rows.'
+);
+
+reset role;
+reset request.jwt.claim.sub;
+
+select * from finish();
+rollback;

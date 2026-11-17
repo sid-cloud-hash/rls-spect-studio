@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { IDENTITIES } from '../data/fixtures';
 import { DEMO_SIMULATION_PROVENANCE } from './engine';
-import { generateTestPack, IDENTITY_UUIDS } from './pgtap';
+import { generateTestPack, IDENTITY_UUIDS, OTHER_USER_UUID } from './pgtap';
 import { parseMigrationFiles } from './sqlImport';
 import type { Operation, Project, Scenario, Suite } from './types';
 
@@ -153,7 +153,7 @@ describe('pgTAP test pack generation', () => {
     expect(readme).toContain('supabase test db');
     expect(readme).toContain('supabase start');
     expect(readme).toContain('rollback');
-    expect(readme).toContain('pgTAP 1.3.4');
+    expect(readme).toContain('pgTAP 1.3.3');
     expect(readme).toContain('Supabase CLI 3.1.0');
     expect(readme).toContain('service_role');
     expect(readme).toContain('Cannot generate safely');
@@ -311,6 +311,34 @@ describe('pgTAP test pack generation', () => {
     for (const excluded of pack.excluded) {
       expect(excluded.reason.length).toBeGreaterThan(12);
     }
+  });
+
+  it('owns cross-user fixtures with the other configured identity', () => {
+    const scenarios = [
+      scenario({ table, operation: 'SELECT', identityId: 'user-a', expected: 'allow' }),
+      scenario({ table, operation: 'SELECT', identityId: 'user-b', expected: 'deny' }),
+      scenario({ table, operation: 'UPDATE', identityId: 'user-b', expected: 'deny' }),
+      scenario({ table, operation: 'DELETE', identityId: 'user-b', expected: 'deny' }),
+    ];
+
+    const pack = packFor(scenarios);
+    expect(pack.generated).toHaveLength(scenarios.length);
+    const sql = pack.sqlFile?.contents ?? '';
+    const ownerA = IDENTITY_UUIDS['user-a'];
+    const fixtureRows = sql
+      .split('\n')
+      .filter((line) => line.startsWith('insert into "public"."tasks"'));
+    expect(fixtureRows).toHaveLength(1);
+    expect(fixtureRows[0]).toContain(`'${ownerA}'`);
+    expect(sql).not.toContain(OTHER_USER_UUID);
+    expect(pack.readme?.contents).toContain(ownerA);
+
+    const insertDeny =
+      packFor([
+        scenario({ table, operation: 'INSERT', identityId: 'user-b', expected: 'deny' }),
+      ]).generated[0]?.assertion ?? '';
+    expect(insertDeny).toContain(`'${ownerA}'`);
+    expect(insertDeny).toContain('throws_ok(');
   });
 
   it('does not generate DELETE allow checks that would invalidate later fixtures', () => {

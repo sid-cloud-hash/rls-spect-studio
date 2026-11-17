@@ -90,13 +90,18 @@ native binary is permitted on the target host.
    no credentials.
 6. To run it, use your own local Supabase stack (`supabase test db` with pgTAP installed).
    RLSpect Studio never executes the pack.
+7. The repository also ships an opt-in end-to-end harness that executes a generated pack
+   against a disposable local stack. See
+   [docs/PGTAP_INTEGRATION_TESTING.md](docs/PGTAP_INTEGRATION_TESTING.md).
 
 See [docs/SQL_IMPORT.md](docs/SQL_IMPORT.md) and [docs/PGTAP_EXPORT.md](docs/PGTAP_EXPORT.md)
 for the parser and generator contracts.
 
 ## Security and privacy boundaries
 
-- No database connection, SQL execution, authentication, JWT handling or billing provider.
+- No database connection, SQL execution, authentication, JWT handling or billing provider in
+  the application. Test-only harness scripts execute generated SQL against a disposable local
+  Supabase stack; they are not part of the app runtime.
 - No service-role key or other credential exists in the repository or the generated pack.
 - No user-uploaded source code is executed; SQL files are parsed as text only.
 - All demo state is client-side. When persistence is enabled it is stored under
@@ -122,6 +127,9 @@ identity-kind privilege handling, deterministic simulation, scenario creation, r
 completion, persisted-state validation and migration, report generation and route smoke
 rendering. It does not claim runtime security coverage of any database.
 
+`.github/workflows/pgtap-e2e.yml` additionally generates the pgTAP pack, starts a disposable
+local Supabase stack, verifies the database target is local, and runs `supabase test db`.
+
 See [docs/BASELINE_AUDIT.md](docs/BASELINE_AUDIT.md) for the audit history and current
 finding status.
 
@@ -130,8 +138,9 @@ finding status.
 - Demo runs are deterministic simulations; they are not evidence about a real RLS setup.
 - Static SQL parsing covers common DDL and policy statements only; unsupported statements are
   reported as warnings rather than interpreted.
-- The generated pgTAP pack has not been executed by this project; verify it in your own
-  local Supabase environment before relying on it.
+- The pgTAP end-to-end harness proves one generated pack against one disposable local schema
+  (`public.tasks`). It does not certify other schemas or hosted projects, and the workbench
+  itself still never executes the pack.
 - Completed run results are immutable snapshots. Review flags are live annotations on
   scenarios and do not rewrite historical runs.
 - No ESLint configuration yet; typecheck and tests are the current static gates.
