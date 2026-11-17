@@ -189,7 +189,7 @@ Not re-tested in this audit: every interactive flow, mobile viewports, print out
 
 ## 9. Findings
 
-### F-01 — Agreement copy contradicts the calculation (high, trust/correctness)
+### F-01 — Agreement copy contradicts the calculation (high, trust/correctness) — **Resolved 2026-11-17**
 
 `summarizeResults` sets `observed = pass + fail + review` and `agreementPct = pass / observed` (`src/lib/classify.ts:106-108`). Multiple surfaces claim review items are excluded:
 
@@ -203,13 +203,17 @@ The test suite currently codifies the code behavior (one pass + one review → 5
 
 Recommendation: decide the definition explicitly. Preferred: agreement = pass / (pass + fail), with review counted separately as unconfirmed; keep unknown/partial evidence out of the denominator. Otherwise change every label to state that reviews count as non-agreement. Add a test that locks the chosen definition.
 
-### F-02 — Fresh install is broken (`npm ci` / `npm ls` fail) (high, build/reproducibility)
+Resolution (Phase 4): the preferred definition was implemented. `summarizeResults` now exposes `decided = pass + fail` and computes `agreementPct = pass / decided` (0 when `decided` is 0, displayed as `—`). Review, not-tested and privileged checks are excluded from the denominator. Every page, the report generator and the docs were updated to state "pass ÷ (pass + mismatch)" and tests now lock the denominator (`src/lib/classify.test.ts`). See section 13.
+
+### F-02 — Fresh install is broken (`npm ci` / `npm ls` fail) (high, build/reproducibility) — **Resolved 2026-11-17**
 
 The exact override in `package.json:29-31` conflicts with the caret alias in `package.json:24`. npm reports a misleading “no lockfile” error for `npm ci`. Current `node_modules` masks the issue, but a new machine or CI cannot install.
 
 Recommendation: use `"rollup": "$@rollup/wasm-node"` under `overrides`, or align the direct dependency and override specs; then verify `npm ci && npm test && npm run typecheck && npm run build` from a clean checkout. Do not remove the WASM workaround without confirming the native binary is permitted on the target Windows host.
 
-### F-03 — No observation provenance in the data model (medium, future-safety)
+Resolution (Phase 4): the dev-dependency alias was aligned to the exact override spec (`npm:@rollup/wasm-node@4.68.4`), the lockfile was regenerated, and a real `npm ci` was executed in an isolated copy of the working tree. `npm ci`, `npm ls --depth=0`, tests, typecheck and build all succeeded there. CI now runs the same sequence. See section 13.
+
+### F-03 — No observation provenance in the data model (medium, future-safety) — **Resolved 2026-11-17**
 
 `Scenario.origin` only distinguishes `fixture` from `created`; it does not record whether an observation was simulated or real, which run produced it, or when. When a run completes, simulated `actual`/`evidence` are written into scenario state (`src/state/DemoStore.tsx:325-338`), making them indistinguishable from authored fixture observations except by surrounding demo labels.
 
@@ -217,41 +221,55 @@ This is acceptable for Phase 1 because the whole product is a demo, but it is a 
 
 Recommendation before any real mode: add explicit observation provenance, e.g. `source: 'simulated' | 'observed'`, `runId`, `observedAt`, `actor`, and show it per result and per report row. Keep `origin` for authoring provenance only.
 
-### F-04 — Privileged simulation is keyed to one hard-coded identity ID (medium, correctness)
+Resolution (Phase 4): `ObservationProvenance` (`source`, `simulated`, `description`) is now required on `Scenario` and `ScenarioResult`. Sources are `demo-simulation`, `demo-fixture`, `imported` and `observed`; the last two are reserved and are never inferred from demo data. Provenance is shown in the run ledger, the report preview, the generated report (per row and in the review queue) and is validated/preserved on reload. Run-level provenance (`executionMode`, `databaseContacted`) remains separate.
+
+### F-04 — Privileged simulation is keyed to one hard-coded identity ID (medium, correctness) — **Resolved 2026-11-17**
 
 `simulateObservation` checks `scenario.identityId === 'service-role'` (`src/lib/engine.ts:30`), while classification correctly uses `identityKind`. A future privileged identity with a different ID would be simulated as a normal user and could fabricate a pass or failure.
 
 Recommendation: pass `IdentityKind` (or the identity) into the simulator and branch on `kind === 'privileged'`. Add a test for a second privileged identity.
 
-### F-05 — “Recorded duration” is fabricated and inconsistent with elapsed time (medium-low, credibility)
+Resolution (Phase 4): `simulateObservation(scenario, identityKind)` now decides privilege from `identityKind === 'privileged'`. Tests cover three privileged IDs and assert that the `service-role` ID alone (without the privileged kind) is not treated specially.
+
+### F-05 — “Recorded duration” is fabricated and inconsistent with elapsed time (medium-low, credibility) — **Resolved 2026-11-17**
 
 `prepareDemoRun` invents 9.2–16.4 seconds (`src/lib/engine.ts:74-75`); `DemoStore` completes the run after 4.6 seconds (`src/state/DemoStore.tsx:338`). The UI and report label this as “Recorded duration”. A user timing the demo will see a contradiction.
 
 Recommendation: label it “Simulated duration” everywhere, or derive the duration from actual elapsed time and keep the seeded value only as narrative metadata.
 
-### F-06 — Historical runs are not immutable (low, correctness/audit trail)
+Resolution (Phase 4): the fabricated `durationMs` field, its formatter and every UI column were removed. Run detail and the generated report now state “Timing not measured in demo mode”. The remaining progress timer is presentation only and is not labelled as a measurement.
+
+### F-06 — Historical runs are not immutable (low, correctness/audit trail) — **Resolved 2026-11-17**
 
 `toggleFlag` flips the flag on the scenario and on every matching result in every run (`src/state/DemoStore.tsx:286-298`). Scenario observations are also overwritten by later runs in the current view. Reports are regenerated from live state, so marking a scenario changes what all past runs appear to contain.
 
 Recommendation: treat completed run results as immutable snapshots. Keep review flags as either per-run annotations or a separate current-state list, and state clearly when a report reflects later annotations.
 
-### F-07 — Persisted state validation is shallow (low, robustness)
+Resolution (Phase 4): `toggleFlag` now only flips the live scenario; it no longer rewrites results in past runs. Completed run snapshots are not modified by later runs or annotations, and the run ledger reads the live flag separately from the recorded snapshot. `completeRun` is idempotent. Tests assert that historical results are unchanged by completion of a new run.
+
+### F-07 — Persisted state validation is shallow (low, robustness) — **Resolved 2026-11-17**
 
 `normalizeState` checks only that four arrays exist and that projects are non-empty (`src/state/DemoStore.tsx:68-109`). Corrupt or partially migrated localStorage can crash pages that assume fields exist.
 
 Recommendation: validate the minimum shape per entity, clamp `nextRunNumber`, and version the storage key or payload when the schema changes.
 
-### F-08 — External font dependency without CSP/SRI (low, privacy/deployment)
+Resolution (Phase 4): state validation and migration moved to `src/lib/demoState.ts` as a pure, tested module. It validates projects, suites, scenarios, runs and results per entity, drops invalid entries, repairs settings, rejects future schema versions, clamps `nextRunNumber` to the highest existing run, recovers interrupted `running` runs into completed snapshots, and migrates unversioned payloads to `schemaVersion: 2`. Valid user-created projects, suites and scenarios are preserved.
+
+### F-08 — External font dependency without CSP/SRI (low, privacy/deployment) — **Outstanding (documented)**
 
 `index.html:12-17` loads Google Fonts. This is the only runtime network egress. Docs disclose it, but there is no CSP and no self-hosting. For a security-oriented product and for offline use, external font requests are avoidable.
 
 Recommendation: self-host the three font families and add a restrictive CSP at deployment time (`default-src 'self'`; no third-party origins). This is not a Phase 1 blocker.
 
-### F-09 — Test and quality gates are thin (low, maintainability)
+Status (Phase 4): unchanged. The dependency is now called out in `README.md` as the only external runtime request, together with the self-hosting and CSP recommendation. No deployment configuration exists yet, so no CSP has been applied.
+
+### F-09 — Test and quality gates are thin (low, maintainability) — **Partially resolved 2026-11-17**
 
 Eleven pure-logic tests, no component/route/report/a11y tests, and no lint gate. The report generator and store have no direct tests; the agreement defect survived because the test encoded the same misunderstanding.
 
 Recommendation: add jsdom + React Testing Library for a route smoke test, scenario creation, run completion and report content; add ESLint to CI next to typecheck and build.
+
+Resolution (Phase 4): the suite grew from 11 to 86 tests, still without jsdom. Route smoke tests render every main route through `react-dom/server`; scenario creation, run completion, persisted-state validation/migration, provenance, privileged identities, agreement denominators and report generation now have direct tests. A GitHub Actions workflow runs `npm ci`, typecheck, tests and build on pushes and pull requests. **Still outstanding:** no ESLint gate and no automated accessibility or interactive DOM tests.
 
 ### F-10 — Resolved/acceptable observations
 
@@ -292,3 +310,71 @@ Recommendation: add jsdom + React Testing Library for a route smoke test, scenar
 - Regenerated ignored `dist/` by running the required build.
 - No application source, dependency, lockfile, database or deployment configuration was modified.
 - No commit or push was performed.
+
+## 13. Phase 4 release-readiness update (2026-11-17)
+
+Base commit: `661e115` on `feat/pgtap-export`. Work performed on `fix/release-readiness`;
+`main` was not modified.
+
+### Finding status
+
+| Finding | Status | Evidence |
+| --- | --- | --- |
+| F-01 agreement definition | Resolved | `decided = pass + fail`; tests lock the denominator and zero-denominator behaviour |
+| F-02 fresh install | Resolved | real `npm ci` succeeded in an isolated copy; `npm ls --depth=0` clean; CI added |
+| F-03 observation provenance | Resolved | required provenance on scenarios/results; shown in UI, report rows and review queue |
+| F-04 hard-coded privileged ID | Resolved | simulation takes `IdentityKind`; three privileged IDs tested |
+| F-05 fabricated duration | Resolved | `durationMs` removed; "Timing not measured in demo mode" |
+| F-06 mutable run history | Resolved | flags annotate live scenarios only; completed snapshots untouched; tests added |
+| F-07 shallow state validation | Resolved | versioned per-entity validation and migration in `src/lib/demoState.ts`; tests added |
+| F-08 external fonts / CSP | Outstanding | documented in README; self-hosting/CSP not implemented |
+| F-09 thin tests and gates | Partially resolved | 86 tests over 6 files plus CI; no ESLint and no automated a11y/DOM-interaction tests |
+
+### Verification executed (2026-11-17)
+
+```text
+$ npm ci            # isolated copy of the working tree, no node_modules, no .git
+added 100 packages in 4s
+
+$ npm ls --depth=0  # in the repository
+clean tree, rollup aliased to @rollup/wasm-node@4.68.4
+
+$ npm test          # both in the repository and in the isolated copy
+Test Files  6 passed (6)
+     Tests  86 passed (86)
+
+$ npm run typecheck
+Exited 0 with no diagnostics.
+
+$ npm run build
+✓ built in ~1.3s
+dist/assets/index-*.js   503.80 kB │ gzip: 140.63 kB
+(!) Some chunks are larger than 500 kB after minification.
+```
+
+Test coverage now includes: classification honesty rules; agreement denominators and
+regression locks; deterministic simulation; privileged handling by identity kind; fixture
+observation preservation; scenario creation and duplicate rejection; run completion;
+historical-run immutability; persisted-state validation, migration and interruption
+recovery; report generation, escaping, provenance and metric copy; route smoke rendering
+for 16 paths. SQL import and pgTAP generation retain their existing suites (20 and 7 tests).
+
+The route smoke tests use `react-dom/server` rather than a DOM environment. They prove the
+routes render without throwing and that key copy is present; they do not exercise clicks,
+storage events or layout.
+
+### New or remaining issues
+
+- **CI not yet observed running.** The workflow exists and mirrors the verified local
+  sequence, but its first remote run happens after this commit is pushed. Local status is
+  green; remote status is unverified until then.
+- **Bundle size warning.** The production JS chunk is 503.80 kB (140.63 kB gzip), above
+  Vite's 500 kB warning. No code splitting is configured. This is a performance/maintenance
+  item, not a correctness defect.
+- **No lint gate.** TypeScript strict mode and tests are the static gates. No ESLint
+  configuration exists.
+- **Automated accessibility and interactive UI coverage remain absent.** Accessibility was
+  implemented and smoke-checked in earlier phases; it is not yet enforced by tests.
+- **F-08 remains open** for deployment hardening.
+- **Run completion still uses a fixed 4.6 s presentation timer.** It is now labelled as
+  demo timing ("Timing not measured"), so it no longer contradicts a recorded measurement.

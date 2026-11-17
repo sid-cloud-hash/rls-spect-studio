@@ -3,6 +3,7 @@ import type {
   ExpectedResult,
   IdentityKind,
   MatrixCellState,
+  ObservationSource,
   ObservedResult,
   Outcome,
   RunSummary,
@@ -62,6 +63,7 @@ export function toScenarioResult(scenario: Scenario, identityKind: IdentityKind)
       evidence: scenario.evidence,
     }),
     flagged: scenario.flagged,
+    provenance: scenario.observation,
   };
 }
 
@@ -91,6 +93,7 @@ export function summarizeResults(results: ScenarioResult[]): RunSummary {
     notTested: 0,
     privileged: 0,
     observed: 0,
+    decided: 0,
     agreementPct: 0,
     total: results.length,
   };
@@ -104,8 +107,9 @@ export function summarizeResults(results: ScenarioResult[]): RunSummary {
   }
 
   summary.observed = summary.pass + summary.fail + summary.review;
+  summary.decided = summary.pass + summary.fail;
   summary.agreementPct =
-    summary.observed > 0 ? Math.round((summary.pass / summary.observed) * 100) : 0;
+    summary.decided > 0 ? Math.round((summary.pass / summary.decided) * 100) : 0;
   return summary;
 }
 
@@ -151,4 +155,11 @@ export const observedLabels: Record<ObservedResult, string> = {
 export const expectedLabels: Record<ExpectedResult, string> = {
   allow: 'Allow',
   deny: 'Deny',
+};
+
+export const observationSourceLabels: Record<ObservationSource, string> = {
+  'demo-simulation': 'Simulated demo',
+  'demo-fixture': 'Demo fixture',
+  imported: 'Imported output',
+  observed: 'Observed run',
 };

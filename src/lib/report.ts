@@ -2,11 +2,12 @@ import { IDENTITY_BY_ID } from '../data/fixtures';
 import {
   evidenceLabels,
   expectedLabels,
+  observationSourceLabels,
   observedLabels,
   outcomeLabels,
   summarizeResults,
 } from './classify';
-import { escapeHtml, formatDateTime, formatDuration } from './format';
+import { escapeHtml, formatDateTime } from './format';
 import type { Project, Run, Suite } from './types';
 
 export interface ReportInput {
@@ -49,6 +50,7 @@ export function buildReportDocument({
         <td>${e(expectedLabels[result.expected])}</td>
         <td>${e(observedLabels[result.actual])}</td>
         <td>${e(evidenceLabels[result.evidence])}</td>
+        <td>${e(observationSourceLabels[result.provenance.source])}${result.provenance.simulated ? ' <span class="op">(simulated)</span>' : ''}</td>
         <td><span class="outcome outcome--${result.outcome}">${e(outcomeLabels[result.outcome])}</span></td>
       </tr>`;
     })
@@ -70,6 +72,7 @@ export function buildReportDocument({
                   </div>
                   <p><strong>Rationale:</strong> ${e(result.rationale)}</p>
                   <p><strong>Evidence notes:</strong> ${e(result.evidenceNotes)}</p>
+                  <p><strong>Provenance:</strong> ${e(observationSourceLabels[result.provenance.source])} — ${e(result.provenance.description)}</p>
                   <p class="muted">Expected ${e(expectedLabels[result.expected])} · observed ${e(observedLabels[result.actual])} · ${e(evidenceLabels[result.evidence])}</p>
                 </li>`;
               })
@@ -154,7 +157,7 @@ export function buildReportDocument({
   <dl class="meta">
     <div><dt>Run</dt><dd class="mono">${e(run.id)}</dd></div>
     <div><dt>Started</dt><dd>${e(formatDateTime(run.startedAt))}</dd></div>
-    <div><dt>Recorded duration</dt><dd>${e(formatDuration(run.durationMs))}</dd></div>
+    <div><dt>Timing</dt><dd>Not measured in demo mode</dd></div>
     <div><dt>Prepared by</dt><dd>${e(preparedBy)}</dd></div>
     <div><dt>Generated</dt><dd>${e(generated)}</dd></div>
     <div><dt>Status</dt><dd>Demo complete</dd></div>
@@ -163,9 +166,9 @@ export function buildReportDocument({
 
   <p class="warning"><strong>Simulated report.</strong> ${e(run.provenance.description)} Every expected and observed value in this document is fictional demo data. This is not a security certification and does not prove that any system is safe.</p>
 
-  <h2>Observed agreement</h2>
+  <h2>Decided agreement</h2>
   <div class="summary">
-    <div class="agreement"><strong>${summary.observed > 0 ? `${summary.agreementPct}%` : '—'}</strong><span>of observed checks agree</span></div>
+    <div class="agreement"><strong>${summary.decided > 0 ? `${summary.agreementPct}%` : '—'}</strong><span>of decided checks agree</span></div>
     <ul class="counts">
       <li><b>${summary.pass}</b>agree with intent</li>
       <li><b>${summary.review}</b>need review</li>
@@ -174,11 +177,11 @@ export function buildReportDocument({
       <li><b>${summary.privileged}</b>privileged · excluded</li>
     </ul>
   </div>
-  <p class="lede">Agreement compares simulated observations with authored intent. Review items and privileged service-role checks are excluded from the percentage.</p>
+  <p class="lede">Agreement is pass ÷ (pass + mismatch) over decided checks. Review items remain unconfirmed; not-tested and privileged checks are excluded. Simulated observations never substitute for pgTAP output.</p>
 
   <h2>Results by scenario</h2>
   <table>
-    <thead><tr><th>Object</th><th>Identity</th><th>Rationale</th><th>Expected</th><th>Observed</th><th>Evidence</th><th>Outcome</th></tr></thead>
+    <thead><tr><th>Object</th><th>Identity</th><th>Rationale</th><th>Expected</th><th>Observed</th><th>Evidence</th><th>Provenance</th><th>Outcome</th></tr></thead>
     <tbody>
       ${rows}
     </tbody>
@@ -189,6 +192,8 @@ export function buildReportDocument({
   <h2>How to read this report</h2>
   <ul class="limits">
     <li>Expected permission is authored by the operator; observed result is a simulated demo observation. They are never conflated.</li>
+    <li>Every row names its provenance. All rows in this report are simulated; none is pgTAP or database output.</li>
+    <li>Agreement counts only decided checks: pass ÷ (pass + mismatch). Reviews stay unconfirmed and excluded.</li>
     <li>Unknown observations and absent evidence remain in review. They are never converted into “safe”.</li>
     <li>A mismatch is a question for investigation, not proof of a vulnerability. No policy is labelled vulnerable here.</li>
     <li>The Supabase <span class="mono">service_role</span> bypasses RLS. It appears only as privileged context and is excluded from scoring.</li>

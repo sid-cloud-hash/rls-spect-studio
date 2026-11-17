@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { IDENTITIES } from '../data/fixtures';
+import { DEMO_SIMULATION_PROVENANCE } from './engine';
 import { generateTestPack, IDENTITY_UUIDS } from './pgtap';
 import { parseMigrationFiles } from './sqlImport';
 import type { Operation, Project, Scenario, Suite } from './types';
@@ -83,6 +84,7 @@ function scenario(
     origin: 'fixture',
     createdAt,
     flagged: false,
+    observation: DEMO_SIMULATION_PROVENANCE,
   };
 }
 

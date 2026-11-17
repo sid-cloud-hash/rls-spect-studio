@@ -155,17 +155,18 @@ export default function Overview() {
                   />
                 </svg>
                 <div className="agreement-ring__label">
-                  <strong>{summary.agreementPct}%</strong>
+                  <strong>{summary.decided > 0 ? `${summary.agreementPct}%` : '—'}</strong>
                   <span>agree</span>
                 </div>
               </div>
               <div className="agreement-block__copy">
                 <h3>
-                  {summary.pass} of {summary.observed} observed checks agree with recorded intent.
+                  {summary.pass} of {summary.decided} decided checks agree with recorded intent.
                 </h3>
                 <p>
-                  Agreement is not certification. It means a simulated observation matched the
-                  expectation and carried evidence. Open a cell before drawing any conclusion.
+                  Agreement is pass ÷ (pass + mismatch). {summary.review} checks remain in review
+                  and are excluded; not-tested and privileged rows never count. This is simulated
+                  signal, not certification.
                 </p>
                 <Link className="link-arrow" to="/app/matrix">
                   Interrogate the matrix
@@ -304,7 +305,9 @@ export default function Overview() {
                       <span className="seg-fail" style={{ flex: runSummary.fail }} />
                       <span className="seg-untested" style={{ flex: runSummary.notTested + runSummary.privileged }} />
                     </div>
-                    <span className="run-row__agreement mono">{runSummary.agreementPct}%</span>
+                    <span className="run-row__agreement mono">
+                      {runSummary.decided > 0 ? `${runSummary.agreementPct}%` : '—'}
+                    </span>
                     <Icon name="arrow-right" size={15} />
                   </Link>
                 );

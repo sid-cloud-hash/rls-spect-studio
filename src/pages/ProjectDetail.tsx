@@ -279,7 +279,9 @@ export function ProjectDetail() {
                             {run.status === 'running' ? 'Simulating…' : 'Demo complete'}
                           </span>
                           <span className="run-mini__pct mono">
-                            {run.status === 'running' ? '—' : `${summary.agreementPct}%`}
+                            {run.status === 'running' || summary.decided === 0
+                              ? '—'
+                              : `${summary.agreementPct}%`}
                           </span>
                           <Icon name="arrow-right" size={15} />
                         </span>

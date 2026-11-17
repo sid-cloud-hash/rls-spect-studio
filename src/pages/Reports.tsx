@@ -11,12 +11,13 @@ import { IDENTITY_BY_ID } from '../data/fixtures';
 import {
   evidenceLabels,
   expectedLabels,
+  observationSourceLabels,
   observedLabels,
   outcomeLabels,
   summarizeResults,
 } from '../lib/classify';
 import { buildReportDocument, reportFileName } from '../lib/report';
-import { formatDate, formatDateTime, formatDuration } from '../lib/format';
+import { formatDate, formatDateTime } from '../lib/format';
 import { useDocumentTitle } from '../lib/useDocumentTitle';
 import { cx } from '../lib/cx';
 
@@ -89,7 +90,7 @@ export function Reports() {
     const text = [
       `${selectedRun.id} — ${suite?.name ?? 'Demo suite'} (DEMO)`,
       `${project?.name ?? 'Demo project'} · schema ${project?.schema ?? 'demo'}`,
-      `Observed agreement: ${summary.observed > 0 ? `${summary.agreementPct}%` : 'no observations'} (${summary.observed} observed)`,
+      `Agreement (decided checks): ${summary.decided > 0 ? `${summary.agreementPct}%` : 'none decided'} (${summary.decided} decided, ${summary.review} in review)`,
       `${summary.pass} agree · ${summary.review} review · ${summary.fail} mismatch · ${summary.notTested} not tested · ${summary.privileged} privileged/excluded`,
       'Simulated local demo data. No Supabase database was contacted. Not a security certification.',
     ].join('\n');
@@ -282,8 +283,8 @@ export function Reports() {
                   <dd>{formatDateTime(selectedRun.startedAt)}</dd>
                 </div>
                 <div>
-                  <dt>Recorded duration</dt>
-                  <dd>{formatDuration(selectedRun.durationMs)}</dd>
+                  <dt>Timing</dt>
+                  <dd>Not measured in demo mode</dd>
                 </div>
                 <div>
                   <dt>Prepared by</dt>
@@ -311,13 +312,13 @@ export function Reports() {
 
               {summary ? (
                 <section className="report-section" aria-labelledby="report-summary-heading">
-                  <h3 id="report-summary-heading">Observed agreement</h3>
+                  <h3 id="report-summary-heading">Decided agreement</h3>
                   <div className="report-summary">
                     <div className="report-summary__figure">
                       <strong>
-                        {summary.observed > 0 ? `${summary.agreementPct}%` : '—'}
+                        {summary.decided > 0 ? `${summary.agreementPct}%` : '—'}
                       </strong>
-                      <span>of observed checks agree</span>
+                      <span>of decided checks agree</span>
                     </div>
                     <ul className="report-summary__counts">
                       <li>
@@ -338,8 +339,8 @@ export function Reports() {
                     </ul>
                   </div>
                   <p className="report-note">
-                    Agreement compares simulated observations with authored intent. Review items
-                    and privileged service-role checks are excluded from the percentage.
+                    Agreement is pass ÷ (pass + mismatch) over decided checks. Review items stay
+                    unconfirmed and are excluded, as are not-tested and privileged checks.
                   </p>
                 </section>
               ) : null}
@@ -355,6 +356,7 @@ export function Reports() {
                         <th scope="col">Expected</th>
                         <th scope="col">Observed</th>
                         <th scope="col">Evidence</th>
+                        <th scope="col">Provenance</th>
                         <th scope="col">Outcome</th>
                       </tr>
                     </thead>
@@ -371,6 +373,7 @@ export function Reports() {
                             <td>{expectedLabels[result.expected]}</td>
                             <td>{observedLabels[result.actual]}</td>
                             <td>{evidenceLabels[result.evidence]}</td>
+                            <td>{observationSourceLabels[result.provenance.source]}</td>
                             <td>
                               <span className={`report-outcome report-outcome--${result.outcome}`}>
                                 {outcomeLabels[result.outcome]}
@@ -422,6 +425,10 @@ export function Reports() {
                               <p>
                                 <strong>Evidence notes:</strong> {result.evidenceNotes}
                               </p>
+                              <p className="muted small">
+                                Provenance: {observationSourceLabels[result.provenance.source]} —{' '}
+                                {result.provenance.description}
+                              </p>
                             </li>
                           );
                         })}
@@ -437,6 +444,14 @@ export function Reports() {
                   <li>
                     Expected permission is authored by the operator; observed result is a
                     simulated demo observation. They are never conflated.
+                  </li>
+                  <li>
+                    Every result names its provenance. All rows here are simulated; none is pgTAP
+                    or database output.
+                  </li>
+                  <li>
+                    Agreement counts only decided checks: pass ÷ (pass + mismatch). Reviews remain
+                    unconfirmed and excluded.
                   </li>
                   <li>
                     Unknown observations and absent evidence remain in review. They are never

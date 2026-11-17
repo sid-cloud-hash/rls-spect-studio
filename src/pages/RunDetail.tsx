@@ -12,11 +12,12 @@ import { useToast } from '../state/ToastProvider';
 import { IDENTITY_BY_ID } from '../data/fixtures';
 import {
   evidenceLabels,
+  observationSourceLabels,
   observedLabels,
   outcomeLabels,
   summarizeResults,
 } from '../lib/classify';
-import { formatDateTime, formatDuration } from '../lib/format';
+import { formatDateTime } from '../lib/format';
 import { cx } from '../lib/cx';
 import { useDocumentTitle } from '../lib/useDocumentTitle';
 import type { Outcome } from '../lib/types';
@@ -209,15 +210,15 @@ export function RunDetail() {
               <div>
                 <p className="eyebrow">Simulated signal</p>
                 <h2 className="panel__title" id="run-summary-heading">
-                  Observed agreement
+                  Decided agreement
                 </h2>
               </div>
-              <span className="mono muted">Recorded duration {formatDuration(run.durationMs)}</span>
+              <span className="mono muted">Timing not measured in demo mode</span>
             </div>
             <div className="suite-signal__body">
               <div className="agreement-figure">
-                <strong>{summary.observed > 0 ? summary.agreementPct : '—'}</strong>
-                <span>{summary.observed > 0 ? '% agree' : 'none observed'}</span>
+                <strong>{summary.decided > 0 ? summary.agreementPct : '—'}</strong>
+                <span>{summary.decided > 0 ? '% agree' : 'none decided'}</span>
               </div>
               <div className="suite-signal__detail">
                 <OutcomeSegments summary={summary} />
@@ -244,8 +245,9 @@ export function RunDetail() {
                   </div>
                 </dl>
                 <p className="suite-signal__note">
-                  Agreement excludes review items and privileged service-role checks. A mismatch is
-                  an investigative signal, not a vulnerability verdict.
+                  Agreement is decided checks that agree: pass ÷ (pass + mismatch). Review items
+                  stay unconfirmed and are excluded, as are not-tested and privileged rows. A
+                  mismatch is an investigative signal, not a vulnerability verdict.
                 </p>
               </div>
             </div>
@@ -313,6 +315,7 @@ export function RunDetail() {
                       <th scope="col">Expected</th>
                       <th scope="col">Observed</th>
                       <th scope="col">Evidence</th>
+                      <th scope="col">Provenance</th>
                       <th scope="col">Outcome</th>
                       <th scope="col">
                         <span className="sr-only">Row actions</span>
@@ -324,12 +327,14 @@ export function RunDetail() {
                       const identity = IDENTITY_BY_ID[result.identityId];
                       const detailId = `result-detail-${result.scenarioId}`;
                       const isOpen = expandedId === result.scenarioId;
-                      const scenarioExists = state.scenarios.some(
+                      const liveScenario = state.scenarios.find(
                         (scenario) => scenario.id === result.scenarioId,
                       );
+                      const scenarioExists = Boolean(liveScenario);
+                      const liveFlag = liveScenario?.flagged ?? result.flagged;
                       return (
                         <Fragment key={result.scenarioId}>
-                          <tr className={cx(result.flagged && 'is-flagged', isOpen && 'is-expanded')}>
+                          <tr className={cx(liveFlag && 'is-flagged', isOpen && 'is-expanded')}>
                             <th scope="row">
                               <span className="table-stack">
                                 <span className="mono">{result.table}</span>
@@ -359,6 +364,9 @@ export function RunDetail() {
                                 {evidenceLabels[result.evidence]}
                               </span>
                             </td>
+                            <td className="small">
+                              {observationSourceLabels[result.provenance.source]}
+                            </td>
                             <td>
                               <StatusPill outcome={result.outcome} />
                             </td>
@@ -366,13 +374,13 @@ export function RunDetail() {
                               <span className="row-actions">
                                 <button
                                   type="button"
-                                  className={cx('icon-btn', result.flagged && 'is-active')}
-                                  aria-pressed={result.flagged}
-                                  title={result.flagged ? 'Remove review flag' : 'Flag for review'}
+                                  className={cx('icon-btn', liveFlag && 'is-active')}
+                                  aria-pressed={liveFlag}
+                                  title={liveFlag ? 'Remove review flag' : 'Flag for review'}
                                   onClick={() => {
                                     toggleFlag(result.scenarioId);
                                     pushToast(
-                                      result.flagged
+                                      liveFlag
                                         ? 'Review flag removed from this demo check.'
                                         : 'Check flagged for review. No data left this browser.',
                                       'info',
@@ -381,7 +389,7 @@ export function RunDetail() {
                                 >
                                   <Icon name="flag" size={15} />
                                   <span className="sr-only">
-                                    {result.flagged ? 'Unflag' : 'Flag'} {result.table}{' '}
+                                    {liveFlag ? 'Unflag' : 'Flag'} {result.table}{' '}
                                     {result.operation}
                                   </span>
                                 </button>
@@ -412,7 +420,7 @@ export function RunDetail() {
                           </tr>
                           {isOpen ? (
                             <tr className="result-detail-row" id={detailId}>
-                              <td colSpan={7}>
+                              <td colSpan={8}>
                                 <div className="result-detail">
                                   <div>
                                     <h3>Why this expectation</h3>
@@ -424,8 +432,13 @@ export function RunDetail() {
                                     <p className="muted small">
                                       Evidence tier:{' '}
                                       <strong>{evidenceLabels[result.evidence]}</strong> ·
-                                      Observation: <strong>{observedLabels[result.actual]}</strong>
+                                      Observation: <strong>{observedLabels[result.actual]}</strong>{' '}
+                                      · Provenance:{' '}
+                                      <strong>
+                                        {observationSourceLabels[result.provenance.source]}
+                                      </strong>
                                     </p>
+                                    <p className="muted small">{result.provenance.description}</p>
                                   </div>
                                   <div className="result-detail__meta">
                                     <span className="mono small">{result.scenarioId}</span>
@@ -439,8 +452,8 @@ export function RunDetail() {
                                           <Icon name="arrow-up-right" size={13} />
                                         </Link>
                                       ) : null}
-                                      <span className={`chip ${result.flagged ? 'chip--warn' : ''}`}>
-                                        {result.flagged ? 'Flagged for review' : 'Not flagged'}
+                                      <span className={`chip ${liveFlag ? 'chip--warn' : ''}`}>
+                                        {liveFlag ? 'Flagged for review' : 'Not flagged'}
                                       </span>
                                     </span>
                                   </div>

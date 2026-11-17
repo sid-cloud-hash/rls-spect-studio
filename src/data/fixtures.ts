@@ -1,5 +1,5 @@
 import { toScenarioResult } from '../lib/classify';
-import { DEMO_RUN_PROVENANCE } from '../lib/engine';
+import { DEMO_RUN_PROVENANCE, DEMO_FIXTURE_PROVENANCE, PRIVILEGED_OBSERVATION_PROVENANCE } from '../lib/engine';
 import type {
   DemoState,
   Identity,
@@ -392,6 +392,10 @@ const scenario = (input: ScenarioInput): Scenario => ({
   origin: 'fixture',
   flagged: input.flagged ?? false,
   createdAt: input.createdAt ?? '2026-11-12T09:00:00.000Z',
+  observation:
+    input.actual === 'privileged'
+      ? PRIVILEGED_OBSERVATION_PROVENANCE
+      : DEMO_FIXTURE_PROVENANCE,
   ...input,
 });
 
@@ -973,13 +977,7 @@ export const INITIAL_SCENARIOS: Scenario[] = [
   }),
 ];
 
-function buildRun(
-  id: string,
-  suiteId: string,
-  projectId: string,
-  startedAt: string,
-  durationMs: number,
-): Run {
+function buildRun(id: string, suiteId: string, projectId: string, startedAt: string): Run {
   const results = INITIAL_SCENARIOS.filter((item) => item.suiteId === suiteId).map((item) =>
     toScenarioResult(item, IDENTITY_KINDS[item.identityId] ?? 'authenticated'),
   );
@@ -989,7 +987,6 @@ function buildRun(
     projectId,
     status: 'complete',
     startedAt,
-    durationMs,
     results,
     note: 'DEMO — simulated policy observations generated from local fixtures.',
     executionMode: 'demo-simulation',
@@ -998,10 +995,10 @@ function buildRun(
 }
 
 export const INITIAL_RUNS: Run[] = [
-  buildRun('RUN-0041', 'suite-orbit', 'proj-commerce', '2026-11-16T09:42:00.000Z', 18400),
-  buildRun('RUN-0040', 'suite-desk', 'proj-commerce', '2026-11-15T16:21:00.000Z', 14200),
-  buildRun('RUN-0039', 'suite-drafts', 'proj-atlas', '2026-11-14T11:06:00.000Z', 12600),
-  buildRun('RUN-0038', 'suite-subscribers', 'proj-atlas', '2026-11-13T17:12:00.000Z', 11900),
+  buildRun('RUN-0041', 'suite-orbit', 'proj-commerce', '2026-11-16T09:42:00.000Z'),
+  buildRun('RUN-0040', 'suite-desk', 'proj-commerce', '2026-11-15T16:21:00.000Z'),
+  buildRun('RUN-0039', 'suite-drafts', 'proj-atlas', '2026-11-14T11:06:00.000Z'),
+  buildRun('RUN-0038', 'suite-subscribers', 'proj-atlas', '2026-11-13T17:12:00.000Z'),
 ];
 
 export const DEFAULT_SETTINGS: DemoState['settings'] = {
@@ -1014,6 +1011,7 @@ export const DEFAULT_SETTINGS: DemoState['settings'] = {
 
 export function createInitialState(): DemoState {
   return {
+    schemaVersion: 2,
     projects: INITIAL_PROJECTS.map((project) => ({ ...project, tables: [...project.tables] })),
     suites: INITIAL_SUITES.map((suite) => ({ ...suite })),
     scenarios: INITIAL_SCENARIOS.map((item) => ({ ...item })),

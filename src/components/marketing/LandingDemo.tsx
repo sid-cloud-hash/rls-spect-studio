@@ -272,7 +272,10 @@ export function LandingDemo() {
       review,
       mismatch,
       untested,
-      agreementPct: Math.round(((allowed + denied) / (cells.length - untested)) * 100),
+      agreementPct:
+        allowed + denied + mismatch > 0
+          ? Math.round(((allowed + denied) / (allowed + denied + mismatch)) * 100)
+          : 0,
     };
   }, []);
 
@@ -465,7 +468,7 @@ export function LandingDemo() {
         <div className="preview-summary" aria-live="polite">
           <div>
             <span className="preview-summary__value">{summary.agreementPct}%</span>
-            <span className="preview-summary__label">demo agreement</span>
+            <span className="preview-summary__label">decided agreement</span>
           </div>
           <span className="preview-summary__stat">{summary.agree} agree</span>
           <span className="preview-summary__stat preview-summary__stat--review">

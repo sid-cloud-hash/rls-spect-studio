@@ -1,6 +1,7 @@
 import { toScenarioResult } from './classify';
 import type {
   IdentityKind,
+  ObservationProvenance,
   ObservedResult,
   Run,
   RunProvenance,
@@ -12,6 +13,26 @@ export const DEMO_RUN_PROVENANCE: RunProvenance = {
   description:
     'Seeded deterministically in this browser from fictional fixtures. No database, SQL, credential or network request was involved.',
   databaseContacted: false,
+};
+
+export const DEMO_SIMULATION_PROVENANCE: ObservationProvenance = {
+  source: 'demo-simulation',
+  simulated: true,
+  description:
+    'Deterministic demo simulation. No database, SQL, credential or network request was involved.',
+};
+
+export const DEMO_FIXTURE_PROVENANCE: ObservationProvenance = {
+  source: 'demo-fixture',
+  simulated: true,
+  description: 'Authored demo fixture observation. Not produced by a database or pgTAP run.',
+};
+
+export const PRIVILEGED_OBSERVATION_PROVENANCE: ObservationProvenance = {
+  source: 'demo-simulation',
+  simulated: true,
+  description:
+    'Privileged identity simulated for context. Service roles bypass RLS and are never scored as a user result.',
 };
 
 /** FNV-1a — small, stable, dependency-free seed for deterministic demo outcomes. */
@@ -27,20 +48,33 @@ export function hashString(value: string): number {
 export interface SimulatedObservation {
   actual: ObservedResult;
   evidence: Scenario['evidence'];
+  provenance: ObservationProvenance;
 }
 
 /**
  * Deterministic, local-only observation for the demo. Observed fixture traces
  * stay as authored; unobserved checks receive a reproducible simulated trace.
- * Unknown observations never carry evidence.
+ * Unknown observations never carry evidence. Privilege is decided by the
+ * identity kind, never by an identity ID.
  */
-export function simulateObservation(scenario: Scenario): SimulatedObservation {
-  if (scenario.identityId === 'service-role') {
-    return { actual: 'privileged', evidence: 'none' };
+export function simulateObservation(
+  scenario: Scenario,
+  identityKind: IdentityKind,
+): SimulatedObservation {
+  if (identityKind === 'privileged') {
+    return {
+      actual: 'privileged',
+      evidence: 'none',
+      provenance: PRIVILEGED_OBSERVATION_PROVENANCE,
+    };
   }
 
   if (scenario.origin === 'fixture' && scenario.actual !== 'not-run') {
-    return { actual: scenario.actual, evidence: scenario.evidence };
+    return {
+      actual: scenario.actual,
+      evidence: scenario.evidence,
+      provenance: DEMO_FIXTURE_PROVENANCE,
+    };
   }
 
   const seed = hashString(
@@ -55,7 +89,7 @@ export function simulateObservation(scenario: Scenario): SimulatedObservation {
   const evidence: Scenario['evidence'] =
     actual === 'unknown' ? 'none' : seed % 4 === 0 ? 'partial' : 'strong';
 
-  return { actual, evidence };
+  return { actual, evidence, provenance: DEMO_SIMULATION_PROVENANCE };
 }
 
 export interface PreparedRun {
@@ -71,16 +105,14 @@ export function prepareDemoRun(input: {
   identityKinds: Record<string, IdentityKind>;
 }): PreparedRun {
   const updatedScenarios = input.scenarios.map((scenario) => {
-    const observation = simulateObservation(scenario);
+    const identityKind = input.identityKinds[scenario.identityId] ?? 'authenticated';
+    const observation = simulateObservation(scenario, identityKind);
     return { ...scenario, ...observation };
   });
 
   const results = updatedScenarios.map((scenario) =>
     toScenarioResult(scenario, input.identityKinds[scenario.identityId] ?? 'authenticated'),
   );
-
-  const seed = hashString(`${input.runId}|${input.suiteId}`);
-  const durationMs = 9200 + (seed % 7200);
 
   return {
     run: {
@@ -89,7 +121,6 @@ export function prepareDemoRun(input: {
       suiteId: input.suiteId,
       status: 'running',
       startedAt: new Date().toISOString(),
-      durationMs,
       results,
       note: 'DEMO — simulated policy observations generated in this browser. No database was queried.',
       executionMode: 'demo-simulation',

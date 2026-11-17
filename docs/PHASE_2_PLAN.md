@@ -195,3 +195,17 @@ Owner approval is requested for:
 2. Phase 1.1 hardening as the immediate next work item.
 3. Phase 2A local schema/policy import as the next customer-facing milestone.
 4. Confirmation that live database execution remains out of scope until a separate security decision.
+
+## 11. Phase 4 status (2026-11-17)
+
+The decisions this plan depended on have been implemented on `fix/release-readiness`:
+
+- Agreement is now `pass ÷ (pass + mismatch)` over decided checks (Option A). Review,
+  not-tested and privileged checks are excluded from the denominator; zero is shown as `—`.
+- Every observation carries explicit provenance, and provenance is visible per result and per
+  report row.
+- The prefixed agreement and provenance risks in section 8 are mitigated by tests and CI.
+- Live database execution remains out of scope; no connection, credential or execution path
+  was added.
+
+See `docs/BASELINE_AUDIT.md` section 13 for the verification record and remaining issues.
