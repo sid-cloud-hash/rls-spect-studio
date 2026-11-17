@@ -160,6 +160,13 @@ describe('TAP fail-closed integrity', () => {
     expect(codes('1..3\nok 1 - a: x\nok 3 - b: y')).toContain('assertion-number-missing');
   });
 
+  it('rejects a run whose assertions are all unnumbered', () => {
+    const parsed = parseTap('1..2\nok - Scenario scenario-a: x\nok - Scenario scenario-b: y');
+    expect(parsed.integrity.map((issue) => issue.code)).toContain('assertion-number-unnumbered');
+    expect(parsed.assertions).toHaveLength(2);
+    expect(parsed.assertions.map((assertion) => assertion.number)).toEqual([null, null]);
+  });
+
   it('keeps the first of conflicting target and pack hash headers', () => {
     const parsed = parseTap(
       [

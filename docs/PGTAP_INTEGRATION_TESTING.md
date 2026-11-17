@@ -11,8 +11,10 @@ separate harness that proves the generator's output is executable SQL.
 - Row-level security actually filters rows for the authored ownership policies: allowed
   operations succeed and cross-user operations affect nothing.
 - The pack's runtime preflight fails before fixtures when the table is missing, is not an
-  ordinary table, has RLS disabled, or the acting role lacks an INSERT privilege — proving
-  those failures are not silently reported as green assertions.
+  ordinary table, has RLS disabled, is effectively owned by `authenticated` without forced
+  RLS, can be bypassed by `authenticated` (`SUPERUSER`/`BYPASSRLS`), gains a user-defined
+  trigger or rewrite rule, or the acting role lacks an INSERT privilege — proving those
+  failures are not silently reported as green assertions.
 - A denied INSERT passes only on the exact RLS `WITH CHECK` message, not on any generic
   `42501` (such as a missing privilege).
 - pgTAP reports failures as failures: an intentionally inverted expectation is reported
@@ -32,9 +34,10 @@ same way. It is a generator-execution check, not a security certification.
 | `scripts/generate-pgtap-e2e.mts` | Runs the generator and writes the pack into `supabase/tests/` |
 | `supabase/tests/e2e-task-isolation-e2e-tasks_rls_test.sql` | Generated SQL, committed so reviewers can read exactly what runs |
 | `supabase/tests/e2e-task-isolation-e2e-tasks_README.md` | Generator README (identities, fixtures, exclusions, rollback) |
-| `scripts/verify-local-supabase.sh` | Refuses to continue unless the CLI target is the local stack |
-| `scripts/run-pgtap-negative-controls.sh` | Disables RLS and revokes INSERT, proves the pack fails for each reason, and restores with `supabase db reset` |
-| `.github/workflows/pgtap-e2e.yml` | Repeats the run on GitHub-hosted Ubuntu runners |
+| `scripts/local-target.sh` | Shared target verification: reads `project_id` and ports from `supabase/config.toml`, requires the exact `supabase_db_<project_id>` container and its published DB port, rejects linked/hosted targets |
+| `scripts/verify-local-supabase.sh` | Refuses to continue unless the exact local project container and port are running |
+| `scripts/run-pgtap-negative-controls.sh` | Six negative controls with `supabase db reset` restoration, an EXIT/INT/TERM restoration trap, and an explicit `RLSPECT_ALLOW_DISPOSABLE_RESET=1` opt-in |
+| `.github/workflows/pgtap-e2e.yml` | Repeats the run on GitHub-hosted Ubuntu runners and sets the reset opt-in for the isolated job |
 
 The migration file is also the SQL fixture that the harness feeds to `parseMigrationFiles()`, so
 the DDL that is applied locally and the DDL the generator reasons about cannot drift apart.
@@ -136,63 +139,56 @@ Case D's `throws_ok` uses SQLSTATE `42501` **and** the exact message
 
 The generated file also runs its `do $rls_preflight$` block between `select plan(7)` and the
 first fixture. It is not counted in the plan; it raises an exception and aborts the file when
-the table is missing, not an ordinary/partitioned table, has RLS disabled, or the acting role
-lacks schema/column/sequence privileges needed by an INSERT assertion.
+the table is missing, not an ordinary/partitioned table, has RLS disabled, is bypassable by or
+effectively owned by `authenticated` without forced RLS, has an enabled user-defined trigger
+or non-`_RETURN` rewrite rule, or the acting role lacks schema/column/sequence privileges
+needed by an INSERT assertion.
 
 Catalog check on the same database: `pg_class.relrowsecurity = true` for `public.tasks` and four
 policies (`tasks_select_own`, `tasks_insert_own`, `tasks_update_own`, `tasks_delete_own`).
 
 ### Negative controls
 
-Two runtime controls are automated in `scripts/run-pgtap-negative-controls.sh`, which CI runs
-after the positive suite. The script never hides a non-zero exit code: it asserts that the run
-failed, that `Result: FAIL` is present, and that the intended message caused the failure. It
-then restores the database with `supabase db reset` and asserts the suite passes again.
+Six runtime controls are automated in `scripts/run-pgtap-negative-controls.sh`, which CI runs
+after the positive suite. Before any mutation the script resolves `project_id`, the API/DB
+ports and the exact `supabase_db_<project_id>` container from `supabase/config.toml`, requires
+`RLSPECT_ALLOW_DISPOSABLE_RESET=1`, rejects linked or hosted targets, and confirms the
+configured DB port is published by that container. It never picks the first `supabase_db_*`
+container.
 
-**Control 1 — RLS disabled on the fixture table.** Run on 2026-11-17 against the pinned local
-stack:
+Each control asserts a non-zero exit, a non-passing summary, and the intended preflight
+message. The database is then restored with `supabase db reset` and the suite must pass again.
+A trap restores after an unexpected failure; if restoration itself fails, the script reports
+that clearly and still exits non-zero with the original failure.
 
-```text
-$ docker exec … psql -c 'alter table public.tasks disable row level security;'
-$ supabase test db
-ERROR:  RLSpect preflight failed: row level security is disabled on public.tasks.
-CONTEXT:  PL/pgSQL function inline_code_block line 21 at RAISE
-… .. Dubious, test returned 3
-Result: FAIL
-error running container: exit 1
+All six were run on 2026-11-17 against the pinned local stack (PostgreSQL 17.11, pgTAP 1.3.3):
 
-$ supabase db reset && supabase test db
-All tests successful.
-Files=1, Tests=7
-Result: PASS
-```
+| Control | Mutation | Intended diagnostic |
+| --- | --- | --- |
+| 1 | `alter table public.tasks disable row level security` | `row level security is disabled on public.tasks.` |
+| 2 | `revoke insert on table public.tasks from authenticated` | `role authenticated lacks INSERT privilege on column public.tasks.id.` |
+| 3 | `alter role authenticated bypassrls` (as `supabase_admin`) | `role authenticated has SUPERUSER or BYPASSRLS and can bypass row level security on public.tasks.` |
+| 4 | `alter table public.tasks owner to authenticated` (as `supabase_admin`) | `role authenticated effectively owns public.tasks and row level security is not forced (relforcerowsecurity = false).` |
+| 5 | `before delete` trigger returning `null` | `public.tasks has an enabled user-defined trigger rls_spect_block_delete.` |
+| 6 | `create rule … on delete to public.tasks do instead nothing` | `public.tasks has a user-defined rewrite rule rls_spect_block_delete.` |
 
-**Control 2 — authenticated INSERT privilege revoked.**
+Control 3 could not use the `postgres` role because the pinned stack protects `authenticated`
+as a reserved role; the local superuser `supabase_admin` performs the alteration. Control 6
+was supported by this PostgreSQL version, so it ran rather than being skipped. If `CREATE RULE`
+were unsupported, the script would print an explicit `SKIP` line and the runtime preflight
+would remain covered by unit tests; it would not silently continue.
 
-```text
-$ docker exec … psql -c 'revoke insert on table public.tasks from authenticated;'
-$ supabase test db
-ERROR:  RLSpect preflight failed: role authenticated lacks INSERT privilege on column public.tasks.id.
-CONTEXT:  PL/pgSQL function inline_code_block line 30 at RAISE
-… .. Dubious, test returned 3
-Result: FAIL
-
-$ supabase db reset && supabase test db
-Files=1, Tests=7
-Result: PASS
-```
-
-Both failures happen before fixtures and before any assertion, so no `throws_ok` could absorb
-them; the exit codes show the harness reports the failure rather than masking it.
+Every failure happens before fixtures and before any assertion, so no `throws_ok` could absorb
+it; the exit codes show the harness reports the failure rather than masking it.
 
 An earlier manual control also inverted case B's expectation (`user-b` asserting it can read
 `user-a`'s row). It was reported `not ok` with `Failed 1/1 subtests` and `Result: FAIL`, proving
 the suite is not vacuous. That file was deleted after the check and never committed.
 
 Taken together, the controls prove that RLS was genuinely filtering (the same row was visible
-to case A and invisible to `user-b`), that the pack refuses to run when the runtime RLS setting
-is off, and that a missing privilege is reported as a privilege failure rather than as an RLS
-denial.
+to case A and invisible to `user-b`), and that the pack refuses to run when the runtime RLS
+setting is off, the execution role can bypass or effectively own the table, the tested
+operation is masked by a trigger or rewrite rule, or a required privilege is missing.
 
 ## Local reproduction
 
@@ -204,11 +200,15 @@ When the binary is missing, the verification script falls back to `npx --yes sup
 npx --yes supabase@3.1.0 start
 npx --yes supabase@3.1.0 db reset
 npm run test:e2e:generate
-bash scripts/verify-local-supabase.sh   # exits non-zero unless the target is an unlinked local stack
+bash scripts/verify-local-supabase.sh   # exact project container/port, unlinked local stack
 npx --yes supabase@3.1.0 test db
-bash scripts/run-pgtap-negative-controls.sh   # RLS-off and INSERT-revoked controls, then restores
+RLSPECT_ALLOW_DISPOSABLE_RESET=1 bash scripts/run-pgtap-negative-controls.sh
 npx --yes supabase@3.1.0 stop --no-backup
 ```
+
+The negative-control script is destructive: it runs `supabase db reset`, which drops and
+recreates the local database. Run it only against the disposable stack. The opt-in environment
+variable is mandatory and the script refuses a linked or hosted target.
 
 `supabase start` prints local-only endpoints (`http://127.0.0.1:54321`,
 `postgresql://postgres:postgres@127.0.0.1:54322/postgres`) and local default keys. Treat the
@@ -219,8 +219,9 @@ database as disposable; `supabase stop --no-backup` discards it.
 - `Result: PASS` with `Files=1, Tests=7` means all seven assertions passed and the preflight did
   not raise.
 - `RLSpect preflight failed: …` with `Result: FAIL` means the database did not meet the runtime
-  precondition (missing table, wrong relkind, RLS disabled, missing privilege). Fix the schema
-  or grants; do not remove the preflight.
+  precondition (missing table, wrong relkind, RLS disabled, a missing privilege, a bypassing
+  or effectively owning role, or an unmodelled trigger/rewrite rule). Fix the schema or grants;
+  do not remove the preflight.
 - A `not ok` line names the scenario and shows `have`/`want`. A failure means the observed access
   disagreed with the authored expectation. Investigate the policy or fixture; do not edit the
   expected outcome to force a pass.
@@ -237,12 +238,13 @@ database as disposable; `supabase stop --no-backup` discards it.
 2. fails if `git diff --exit-code -- supabase/tests` shows drift,
 3. installs Supabase CLI `3.1.0` with `supabase/setup-cli@v1` and reports `supabase --version`,
 4. starts the local stack and applies migrations with `supabase db reset`,
-5. runs `scripts/verify-local-supabase.sh` to confirm the CLI is unlinked and the resolved
-   target is `127.0.0.1`,
+5. runs `scripts/verify-local-supabase.sh` to confirm the CLI is unlinked and the exact
+   `supabase_db_rls-spect-e2e` container publishes the configured DB port on `127.0.0.1`,
 6. runs `supabase test db`, teeing the output to `pgtap-output/pgtap-test-db.txt`,
-7. runs `scripts/run-pgtap-negative-controls.sh` (RLS disabled, then INSERT revoked, each
-   restored with `supabase db reset`), teeing the output to
-   `pgtap-output/pgtap-negative-controls.txt`,
+7. runs `scripts/run-pgtap-negative-controls.sh` with
+   `RLSPECT_ALLOW_DISPOSABLE_RESET: '1'` (RLS off, INSERT revoked, BYPASSRLS, effective
+   ownership, trigger, rewrite rule; each restored with `supabase db reset`), teeing the
+   output to `pgtap-output/pgtap-negative-controls.txt`,
 8. stops the stack with `if: always()` and uploads `pgtap-output/` as an artifact.
 
 ## Scenarios that cannot be generated safely
@@ -268,7 +270,13 @@ harness script fails if any of its seven intended cases is excluded.
 
 - One table, one owner column, four permissive policies. Policies using joins, subqueries,
   custom claims, roles other than `authenticated`, restrictive policies, triggers, or
-  column-level privileges are outside the tested shapes.
+  column-level privileges are outside the tested shapes. The preflight rejects enabled
+  user-defined triggers and non-`_RETURN` rewrite rules even if a specific trigger would be
+  harmless.
+- The negative controls are destructive and local-only. `supabase db reset` drops and recreates
+  the database; never run them against a project with data you need.
+- The preflight reads catalog conditions. It does not prove the policy's security intent or
+  that the recorded target was honest; the target remains self-declared.
 - Static import cannot prove grants. The harness migration grants privileges explicitly;
   other projects must provide equivalent grants themselves.
 - pgTAP comes from the local stack image (1.3.3 with CLI 3.1.0). Upgrading the CLI may change the

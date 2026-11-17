@@ -20,6 +20,7 @@ export type TapIntegrityCode =
   | 'repeated-plan'
   | 'conflicting-plan'
   | 'summary-plan-mismatch'
+  | 'assertion-number-unnumbered'
   | 'assertion-number-duplicate'
   | 'assertion-number-mixed'
   | 'assertion-number-out-of-order'
@@ -381,6 +382,12 @@ export function parseTap(text: string): ParsedTap {
   if (!planSeen && summary.tests !== null) plan = summary.tests;
 
   const numbered = assertions.filter((assertion) => assertion.number !== null);
+  if (assertions.length > 0 && numbered.length === 0) {
+    issue(
+      'assertion-number-unnumbered',
+      'No assertion carries an explicit number. Unnumbered evidence can never pass.',
+    );
+  }
   if (numbered.length > 0 && numbered.length !== assertions.length) {
     issue(
       'assertion-number-mixed',

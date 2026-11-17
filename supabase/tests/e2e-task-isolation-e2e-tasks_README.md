@@ -31,9 +31,15 @@ referenced by the assertions. It aborts the file with `RLSpect preflight failed:
 table is missing from its schema, is not an ordinary or partitioned table, has row-level
 security disabled (read from `pg_class.relrowsecurity`), or — for tables with INSERT checks —
 when `authenticated` lacks schema `USAGE`, column `INSERT`, or a required sequence `USAGE`.
-The block is not a pgTAP assertion and does not change the plan. A failure means the database
-does not match the assumptions in this pack; fix the schema or grants rather than removing
-the preflight.
+It also aborts when `authenticated` does not exist, is `SUPERUSER` or `BYPASSRLS`, or
+effectively owns the table (including through role membership) without
+`relforcerowsecurity = true`. A table with an enabled user-defined trigger or a user-defined
+rewrite rule other than `_RETURN` is rejected before fixtures because those behaviors are not
+modelled and could mask row-level security results; internal triggers are ignored. The block
+is not a pgTAP assertion and does not change the plan. A failure means the database does not
+match the assumptions in this pack; fix the schema or grants rather than removing the
+preflight. The preflight checks these conditions but does not certify the whole RLS design,
+and the target remains self-declared by the run output.
 
 ## Provenance
 

@@ -514,13 +514,20 @@ function preflightFor(tables: PreflightTable[]): string[] {
       '  v_oid oid;',
       '  v_kind "char";',
       '  v_rls boolean;',
+      '  v_force boolean;',
+      '  v_owner oid;',
+      '  v_role_super boolean;',
+      '  v_role_bypass boolean;',
+      '  v_trigger text;',
+      '  v_rule text;',
     );
     if (entry.insertColumns.length > 0) {
       lines.push('  v_seq_schema text;', '  v_seq_name text;', '  v_column text;');
     }
     lines.push(
       'begin',
-      '  select c.oid, c.relkind, c.relrowsecurity into v_oid, v_kind, v_rls',
+      '  select c.oid, c.relkind, c.relrowsecurity, c.relforcerowsecurity, c.relowner',
+      '    into v_oid, v_kind, v_rls, v_force, v_owner',
       '    from pg_catalog.pg_class c',
       '    join pg_catalog.pg_namespace n on n.oid = c.relnamespace',
       `   where n.nspname = ${schema} and c.relname = ${name};`,
@@ -532,6 +539,38 @@ function preflightFor(tables: PreflightTable[]): string[] {
       '  end if;',
       '  if not v_rls then',
       `    raise exception 'RLSpect preflight failed: row level security is disabled on %.%.', ${schema}, ${name};`,
+      '  end if;',
+      '',
+      '  -- RLS can be bypassed by a superuser, a BYPASSRLS role, or the table owner.',
+      '  -- Membership is checked with MEMBER semantics (direct or indirect) so an',
+      '  -- inherited ownership path is rejected rather than assumed safe.',
+      `  select r.rolsuper, r.rolbypassrls into v_role_super, v_role_bypass`,
+      "    from pg_catalog.pg_roles r where r.rolname = 'authenticated';",
+      '  if not found then',
+      "    raise exception 'RLSpect preflight failed: role authenticated does not exist in this database.';",
+      '  end if;',
+      '  if v_role_super or v_role_bypass then',
+      `    raise exception 'RLSpect preflight failed: role authenticated has SUPERUSER or BYPASSRLS and can bypass row level security on %.%.', ${schema}, ${name};`,
+      '  end if;',
+      `  if pg_catalog.pg_has_role('authenticated', v_owner, 'MEMBER') and not v_force then`,
+      `    raise exception 'RLSpect preflight failed: role authenticated effectively owns %.% and row level security is not forced (relforcerowsecurity = false).', ${schema}, ${name};`,
+      '  end if;',
+      '',
+      '  -- A BEFORE trigger that returns NULL or a DO INSTEAD rule can change what an',
+      '  -- is_empty() assertion observes, so unmodelled rewrite behaviour fails closed.',
+      '  select t.tgname into v_trigger',
+      '    from pg_catalog.pg_trigger t',
+      "   where t.tgrelid = v_oid and not t.tgisinternal and t.tgenabled <> 'D'",
+      '   order by t.tgname limit 1;',
+      '  if found then',
+      `    raise exception 'RLSpect preflight failed: %.% has an enabled user-defined trigger %. Trigger behavior is not modelled by this pack and could mask row-level security results.', ${schema}, ${name}, v_trigger;`,
+      '  end if;',
+      '  select r.rulename into v_rule',
+      '    from pg_catalog.pg_rewrite r',
+      "   where r.ev_class = v_oid and r.rulename <> '_RETURN'",
+      '   order by r.rulename limit 1;',
+      '  if found then',
+      `    raise exception 'RLSpect preflight failed: %.% has a user-defined rewrite rule %. Rewrite-rule behavior is not modelled by this pack and could mask row-level security results.', ${schema}, ${name}, v_rule;`,
       '  end if;',
     );
     if (entry.insertColumns.length > 0) {
@@ -684,9 +723,15 @@ referenced by the assertions. It aborts the file with \`RLSpect preflight failed
 table is missing from its schema, is not an ordinary or partitioned table, has row-level
 security disabled (read from \`pg_class.relrowsecurity\`), or — for tables with INSERT checks —
 when \`authenticated\` lacks schema \`USAGE\`, column \`INSERT\`, or a required sequence \`USAGE\`.
-The block is not a pgTAP assertion and does not change the plan. A failure means the database
-does not match the assumptions in this pack; fix the schema or grants rather than removing
-the preflight.
+It also aborts when \`authenticated\` does not exist, is \`SUPERUSER\` or \`BYPASSRLS\`, or
+effectively owns the table (including through role membership) without
+\`relforcerowsecurity = true\`. A table with an enabled user-defined trigger or a user-defined
+rewrite rule other than \`_RETURN\` is rejected before fixtures because those behaviors are not
+modelled and could mask row-level security results; internal triggers are ignored. The block
+is not a pgTAP assertion and does not change the plan. A failure means the database does not
+match the assumptions in this pack; fix the schema or grants rather than removing the
+preflight. The preflight checks these conditions but does not certify the whole RLS design,
+and the target remains self-declared by the run output.
 
 ## Provenance
 

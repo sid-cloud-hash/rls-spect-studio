@@ -168,8 +168,9 @@ pass.
    - no self-declared local target (unstated or hosted);
    - any typed TAP integrity issue: contradictory summaries, a failed subtest, a dubious
      file, `Result: FAIL`, repeated or conflicting plans, a summary/plan count mismatch,
-     duplicate/missing/out-of-order/out-of-range/mixed numbering, conflicting target or
-     pack-hash headers, a hosted hint or a bail out;
+     duplicate/missing/out-of-order/out-of-range/mixed numbering, a run whose assertions are
+     entirely unnumbered, conflicting target or pack-hash headers, a hosted hint or a bail
+     out;
    - a JSON environment target that contradicts the raw TAP, or a JSON record without a
      complete recorded pack identity (recorded pack SHA-256, project id and suite id);
    - a bail out, missing plan, fewer assertions than the plan declares, no authored
@@ -182,20 +183,26 @@ pass.
    assertion agrees.
 4. **passed** — a bound, complete run: self-declared local target, selected project and
    suite, generated pack, declared pack hash equal to the recomputed hash, plan present and
-   equal to the assertion count, zero failures, skips, unknowns, missing, unknown-id,
-   ambiguous or unlisted assertions, no duplicate assertion numbers, no typed integrity
-   issue, and — for JSON — a complete recorded pack identity whose hash matches. A pass
-   still only covers the assertions in this artifact.
+   equal to the assertion count, every assertion explicitly numbered and passing, zero
+   failures, skips, unknowns, missing, unknown-id, ambiguous or unlisted assertions, no
+   duplicate assertion numbers, no typed integrity issue, and — for JSON — a complete
+   recorded pack identity whose hash matches. A pass still only covers the assertions in this
+   artifact.
 
 Older stored records are re-classified when state loads. A stored `passed` record is kept only
 when its stored raw TAP is complete and re-parses to the same plan, assertion count and
 assertion details, carries a self-declared local target, declares the matching pack hash and
-has a recorded pack identity. Otherwise it becomes `incomplete` with a "Reclassified as
-incomplete on load" warning that names the problem. Derived fields are recomputed from the
-raw TAP, so an edited status, total or assertion list cannot survive a reload. The scenario
-evidence is not rewritten, and an `incomplete` record is never upgraded to `passed` on load.
-`localStorage` is local, editable storage — this revalidation catches inconsistency, not a
-determined editor, and is not tamper-proof storage.
+has a recorded pack identity. The loader also re-derives scenario attribution from the raw
+TAP and the current authored inventory for that suite: every assertion must map to exactly one
+scenario, every authored scenario must have exactly one passing assertion, and stored scenario
+ids, match classifications, assertion results and record order/count must match the derived
+records exactly. Omitted, duplicated, reordered or reworded records, a wrong scenario id, a
+rewritten match classification, or a stored record whose raw TAP is missing or truncated all
+become `incomplete` with a "Reclassified as incomplete on load" warning that names the
+problem. Totals are recomputed from the raw TAP; an edited status, total or assertion list
+cannot survive a reload. The scenario evidence is not rewritten, and an `incomplete` record is
+never upgraded to `passed` on load. `localStorage` is local, editable storage — this
+revalidation catches inconsistency, not a determined editor, and is not tamper-proof storage.
 
 Totals report `total` (plan when present), `passed`, `failed`, `skipped`, `unknown` and
 `missing`. `unknown` counts assertions whose result could not be decided (a TODO
@@ -344,9 +351,9 @@ The evidence tests live next to the code:
 - `src/lib/evidence/tap.test.ts` — parsing of complete TAP, directives, bail out,
   summary-only, garbage, conflicting plans, malformed hashes and hosted hints, plus the
   fail-closed integrity suite: a `Result: FAIL` that all later lines call passing, failed
-  subtests, dubious files, repeated/conflicting plans, summary/plan mismatches, five
-  numbering codes, first-wins target/hash headers and a hosted hint that a later local
-  header cannot cancel.
+  subtests, dubious files, repeated/conflicting plans, summary/plan mismatches, six
+  numbering codes including entirely unnumbered assertions, first-wins target/hash headers
+  and a hosted hint that a later local header cannot cancel.
 - `src/lib/evidence/engine.test.ts` — passed/failed/missing/duplicate/unknown/unlisted
   runs, incomplete plans, skips and duplicate numbers; passing assertions with no target,
   a self-declared local target, a hosted target, a missing or mismatched pack hash, and no
@@ -357,11 +364,13 @@ The evidence tests live next to the code:
   fail-closed ingestion of contradictory TAP; rejected inputs and the assertion cap.
 - `src/lib/demoState.test.ts` — validation and migration, interrupted-run recovery, and
   load-time revalidation: a complete stored pass is preserved, while a stored pass with
-  edited derived fields, truncated or missing raw TAP, or an older rule is downgraded to
-  `incomplete`; an incomplete record is never upgraded.
+  edited derived fields, truncated or missing raw TAP, a removed/duplicated/reordered record,
+  an unknown scenario id, a rewritten match classification, edited totals or an older rule is
+  downgraded to `incomplete`; an incomplete record is never upgraded.
 - `src/lib/pgtap.test.ts` — generation shape, the runtime preflight (existence, relkind,
-  RLS and privilege checks that are not pgTAP assertions), the exact denied-INSERT message,
-  one preflight per table with quoted identifiers, and exclusion of foreign scenarios.
+  RLS, effective role/ownership, trigger/rewrite-rule and privilege checks that are not
+  pgTAP assertions), the exact denied-INSERT message, one preflight per table with quoted
+  identifiers, and exclusion of foreign scenarios.
 - `src/lib/insights.test.ts` — failure direction, missing/unknown/grouping insights and
   evidence immutability.
 - `src/lib/verifiedReport.test.ts` — report contents, escaping, invalid-evidence rejection,
@@ -374,7 +383,12 @@ The evidence tests live next to the code:
 - A hash is not proof of execution, authorship or environment honesty.
 - The target is a declaration by the artifact's author, not an authenticated fact.
 - `localStorage` is local and editable. Load-time revalidation catches stored records that
-  disagree with their raw TAP, but it is not tamper-proof storage.
+  disagree with their raw TAP or the authored scenario inventory, but it is not tamper-proof
+  storage and it does not authenticate the author.
+- The pgTAP runtime preflight checks catalog conditions before fixtures, including whether
+  `authenticated` can bypass RLS, effectively owns the table, or would be masked by an
+  enabled user-defined trigger or non-`_RETURN` rewrite rule. It does not certify the policy's
+  intent, and it conservatively refuses trigger- or rule-based schemas.
 - One pack is not a database certification. Untested tables and policies remain untested.
 - Static pack-generation eligibility rules (see [PGTAP_EXPORT.md](PGTAP_EXPORT.md)) can
   exclude scenarios; excluded scenarios are not evidence of any kind. Anonymous checks are

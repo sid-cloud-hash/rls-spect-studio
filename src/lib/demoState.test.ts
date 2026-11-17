@@ -102,6 +102,76 @@ function stateWith(overrides: Partial<DemoState> = {}): DemoState {
   return { ...createInitialState(), ...overrides };
 }
 
+const importedSuite = {
+  id: 'suite-imported',
+  projectId: 'proj-commerce',
+  name: 'Imported suite',
+  description: '',
+  createdAt,
+};
+
+function importedScenario(overrides: Partial<Scenario> = {}): Scenario {
+  return scenario({
+    id: 'scenario-a',
+    suiteId: 'suite-imported',
+    table: 'orders',
+    operation: 'SELECT',
+    identityId: 'user-a',
+    expected: 'deny',
+    ...overrides,
+  });
+}
+
+function stateWithEvidence(
+  records: ExecutionEvidence[],
+  scenarios: Scenario[] = [importedScenario()],
+) {
+  const base = createInitialState();
+  return {
+    ...base,
+    schemaVersion: 3,
+    suites: [...base.suites, importedSuite],
+    scenarios: [...base.scenarios, ...scenarios],
+    evidence: records,
+  };
+}
+
+const TWO_SCENARIO_RAW_TAP = [
+  'TAP version 13',
+  '# target: local disposable stack',
+  `# test-pack-sha256: ${PACK_HASH}`,
+  '1..2',
+  'ok 1 - Scenario scenario-a: x',
+  'ok 2 - Scenario scenario-b: y',
+].join('\n');
+
+function twoScenarioEvidence(): ExecutionEvidence {
+  const [first, second] = parseTap(TWO_SCENARIO_RAW_TAP).assertions;
+  const record = (scenarioId: string, assertionNumber: number) => ({
+    scenarioId,
+    table: 'orders',
+    operation: 'SELECT' as const,
+    identityId: 'user-a',
+    expected: 'deny' as const,
+    assertionNumber,
+    assertionResult: 'pass' as const,
+    match: 'matched' as const,
+    status: 'passed' as const,
+  });
+  return {
+    ...passedEvidence(),
+    plan: 2,
+    assertions: [
+      { ...first, scenarioId: 'scenario-a', match: 'matched' },
+      { ...second, scenarioId: 'scenario-b', match: 'matched' },
+    ],
+    records: [record('scenario-a', 1), record('scenario-b', 2)],
+    totals: { total: 2, passed: 2, failed: 0, skipped: 0, unknown: 0, missing: 0 },
+    rawExcerpt: TWO_SCENARIO_RAW_TAP,
+    rawTap: TWO_SCENARIO_RAW_TAP,
+  };
+}
+
 describe('scenario creation', () => {
   it('creates an untested scenario with explicit provenance', () => {
     const created = buildScenario(
@@ -311,11 +381,7 @@ describe('persisted state validation and migration', () => {
 
   it('keeps a stored pass only when complete raw TAP agrees with its derived fields', () => {
     const record = passedEvidence();
-    const normalized = normalizeState({
-      ...createInitialState(),
-      schemaVersion: 3,
-      evidence: [record],
-    });
+    const normalized = normalizeState(stateWithEvidence([record]));
     expect(normalized?.evidence?.[0].status).toBe('passed');
   });
 
@@ -323,11 +389,7 @@ describe('persisted state validation and migration', () => {
     const tampered = passedEvidence();
     tampered.assertions[0].description = 'Scenario scenario-a: forged wording';
 
-    const normalized = normalizeState({
-      ...createInitialState(),
-      schemaVersion: 3,
-      evidence: [tampered],
-    });
+    const normalized = normalizeState(stateWithEvidence([tampered]));
     expect(normalized?.evidence?.[0].status).toBe('incomplete');
     expect(
       normalized?.evidence?.[0].warnings.some((warning) => /raw TAP/i.test(warning)),
@@ -338,11 +400,9 @@ describe('persisted state validation and migration', () => {
     const truncated = passedEvidence({ rawComplete: false });
     const missing = passedEvidence({ rawTap: null });
 
-    const normalized = normalizeState({
-      ...createInitialState(),
-      schemaVersion: 3,
-      evidence: [truncated, { ...missing, id: 'EVD-missing' }],
-    });
+    const normalized = normalizeState(
+      stateWithEvidence([truncated, { ...missing, id: 'EVD-missing' }]),
+    );
     expect(normalized?.evidence?.map((item) => item.status)).toEqual([
       'incomplete',
       'incomplete',
@@ -351,12 +411,76 @@ describe('persisted state validation and migration', () => {
 
   it('never upgrades an incomplete stored record with valid raw TAP', () => {
     const incomplete = passedEvidence({ status: 'incomplete' });
-    const normalized = normalizeState({
-      ...createInitialState(),
-      schemaVersion: 3,
-      evidence: [incomplete],
-    });
+    const normalized = normalizeState(stateWithEvidence([incomplete]));
     expect(normalized?.evidence?.[0].status).toBe('incomplete');
+  });
+
+  it('downgrades a stored pass whose scenario record was removed', () => {
+    const removed = passedEvidence({ records: [] });
+    const normalized = normalizeState(stateWithEvidence([removed]));
+    expect(normalized?.evidence?.[0].status).toBe('incomplete');
+    expect(
+      normalized?.evidence?.[0].warnings.some((warning) => /scenario records|mismatch/i.test(warning)),
+    ).toBe(true);
+  });
+
+  it('downgrades a stored pass whose scenario record was duplicated', () => {
+    const base = passedEvidence();
+    const duplicated = { ...base, records: [base.records[0], base.records[0]] };
+    const normalized = normalizeState(stateWithEvidence([duplicated]));
+    expect(normalized?.evidence?.[0].status).toBe('incomplete');
+  });
+
+  it('downgrades a stored pass whose record references an unknown scenario', () => {
+    const base = passedEvidence();
+    const forged = {
+      ...base,
+      assertions: base.assertions.map((assertion) => ({
+        ...assertion,
+        scenarioId: 'scenario-z',
+      })),
+      records: base.records.map((record) => ({ ...record, scenarioId: 'scenario-z' })),
+    };
+    const normalized = normalizeState(stateWithEvidence([forged]));
+    expect(normalized?.evidence?.[0].status).toBe('incomplete');
+  });
+
+  it('downgrades a stored pass whose match classification was rewritten', () => {
+    const base = passedEvidence();
+    const forged = {
+      ...base,
+      assertions: base.assertions.map((assertion) => ({ ...assertion, match: 'ambiguous' as const })),
+      records: base.records.map((record) => ({ ...record, match: 'ambiguous' as const })),
+    };
+    const normalized = normalizeState(stateWithEvidence([forged]));
+    expect(normalized?.evidence?.[0].status).toBe('incomplete');
+  });
+
+  it('downgrades a stored pass whose scenario records were reordered', () => {
+    const base = twoScenarioEvidence();
+    const reordered = { ...base, records: [base.records[1], base.records[0]] };
+    const normalized = normalizeState(
+      stateWithEvidence([reordered], [
+        importedScenario(),
+        importedScenario({
+          id: 'scenario-b',
+          table: 'orders',
+          operation: 'UPDATE',
+          identityId: 'user-b',
+          expected: 'allow',
+        }),
+      ]),
+    );
+    expect(normalized?.evidence?.[0].status).toBe('incomplete');
+  });
+
+  it('recomputes totals from raw TAP instead of trusting stored totals', () => {
+    const tampered = passedEvidence({
+      totals: { total: 99, passed: 1, failed: 0, skipped: 0, unknown: 0, missing: 0 },
+    });
+    const normalized = normalizeState(stateWithEvidence([tampered]));
+    expect(normalized?.evidence?.[0].status).toBe('incomplete');
+    expect(normalized?.evidence?.[0].totals.total).toBe(1);
   });
 
   it('preserves user-created projects and scenarios', () => {

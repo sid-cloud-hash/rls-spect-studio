@@ -162,18 +162,28 @@ execution with `RLSpect preflight failed: …` when:
 - its `pg_class.relkind` is not `r` (ordinary table) or `p` (partitioned table);
 - `pg_class.relrowsecurity` is false — the catalog flag is checked directly, never
   `row_security_active()`;
+- role `authenticated` does not exist, is `rolsuper` or `rolbypassrls`, or effectively owns
+  the table through `pg_has_role(..., 'MEMBER')` while `pg_class.relforcerowsecurity` is
+  false;
+- the table has an enabled user-defined trigger (`pg_trigger.tgisinternal = false`,
+  `tgenabled <> 'D'`) or a user-defined rewrite rule in `pg_rewrite` other than `_RETURN`;
+  these behaviours are not modelled and could mask the tested operation;
 - a table with INSERT assertions is not reachable by the acting role: schema `USAGE`, column
   `INSERT` on every inserted column, and `USAGE` on any sequence that provides a default for
   a column the pack does not write explicitly.
 
-A preflight failure aborts the file before fixtures run, so a disabled policy or a revoked
-grant cannot produce a green assertion by accident. The block adds no pgTAP assertions and
-does not change the plan. It proves the runtime *setting*, not the correctness of the policy
-for every row: the assertions still carry that evidence.
+A preflight failure aborts the file before fixtures run, so a disabled policy, a revoked
+grant, a bypassing role, an effective owner or an unmodelled rewrite cannot produce a green
+assertion by accident. The block adds no pgTAP assertions and does not change the plan. It
+proves the runtime *setting*, not the correctness of the policy for every row: the assertions
+still carry that evidence. The trigger/rule exclusion is deliberately conservative; a schema
+that relies on trigger-based enforcement is refused instead of being assumed safe.
 
 The exact denial message above was verified against the pinned local stack (Supabase CLI
 3.1.0, PostgreSQL 17.11, pgTAP 1.3.3) by the positive E2E run; the negative controls prove
-that disabling RLS or revoking INSERT makes the same pack fail for those reasons.
+that disabling RLS, revoking INSERT, granting `BYPASSRLS`, transferring effective ownership,
+adding a BEFORE DELETE trigger or adding a rewrite rule makes the same pack fail for those
+reasons.
 
 ## Local workflow
 
@@ -225,6 +235,12 @@ Generated SQL is not evidence until you run it. Suggested process:
 
 - Static inventory cannot prove grants, column privileges, triggers, defaults, constraints, or
   application-level authorization.
+- The runtime preflight rejects any enabled user-defined trigger and any user-defined rewrite
+  rule other than `_RETURN`. This conservatively excludes schemas that enforce access through
+  triggers or rules; that is intentional until those behaviours can be modelled.
+- The preflight checks the runtime conditions it can read from the catalogs. It does not
+  certify that the policies express the intended security model, that all tables are covered,
+  or that the execution target was honest.
 - Policies that depend on custom claims, joins, subqueries beyond the supported owner pattern, or
   roles other than `authenticated` are refused rather than guessed.
 - A generated package passing locally does not certify that a deployed project is configured the
@@ -235,21 +251,24 @@ Generated SQL is not evidence until you run it. Suggested process:
 
 Checked on **2026-11-17** in this repository:
 
-- `npm test`: 169 tests passed, including SQL generation, escaping, role/JWT setup, unsupported
-  schemas, determinism, absence of secrets, cleanup/rollback assertions, the runtime preflight,
-  the exact denied-INSERT message, foreign-scenario exclusion and combined `ALTER TABLE` parsing.
+- `npm test`: 177 tests passed, including SQL generation, escaping, role/JWT setup, unsupported
+  schemas, determinism, absence of secrets, cleanup/rollback assertions, the runtime preflight
+  (effective role, ownership, triggers and rewrite rules), the exact denied-INSERT message,
+  foreign-scenario exclusion and combined `ALTER TABLE` parsing.
 - `npm run typecheck`: passed.
 - `npm run build`: passed.
 - `supabase test db` (Supabase CLI 3.1.0, PostgreSQL 17.11, pgTAP 1.3.3) against a disposable
   local stack: `Files=1, Tests=7`, `Result: PASS`. All seven ownership cases (A–G) passed,
   including case D, which proves the pinned local stack emits exactly
   `new row violates row-level security policy for table "tasks"` for the denied INSERT.
-- `scripts/run-pgtap-negative-controls.sh`, run locally against the same stack: disabling RLS on
-  `public.tasks` made the pack abort with `RLSpect preflight failed: row level security is
-  disabled on public.tasks`; `supabase db reset` restored a passing run; revoking INSERT from
-  `authenticated` made the pack abort with `RLSpect preflight failed: role authenticated lacks
-  INSERT privilege on column public.tasks.id`; `supabase db reset` restored `Result: PASS`.
-- `.github/workflows/pgtap-e2e.yml` repeats the positive run and both negative controls on
+- `scripts/run-pgtap-negative-controls.sh`, run locally against the same stack with
+  `RLSPECT_ALLOW_DISPOSABLE_RESET=1`: RLS disabled, INSERT revoked, `authenticated` granted
+  `BYPASSRLS`, `authenticated` made effective owner without forced RLS, a BEFORE DELETE
+  trigger returning `null`, and a user-defined rewrite rule each made the pack abort before
+  fixtures with its specific `RLSpect preflight failed:` diagnostic; every control exited
+  non-zero, and `supabase db reset` restored `Files=1, Tests=7`, `Result: PASS`. The script
+  also refuses to run without the opt-in and resolves the exact project container/port.
+- `.github/workflows/pgtap-e2e.yml` repeats the positive run and all six negative controls on
   GitHub-hosted Ubuntu runners.
 
 The application still never runs the pack. See

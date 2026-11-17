@@ -67,6 +67,8 @@ jobs:
           supabase test db 2>&1 | tee pgtap-output/pgtap-test-db.txt
 
       - name: Run RLS and privilege negative controls
+        env:
+          RLSPECT_ALLOW_DISPOSABLE_RESET: '1'
         run: |
           set -o pipefail
           bash scripts/run-pgtap-negative-controls.sh 2>&1 | tee pgtap-output/pgtap-negative-controls.txt

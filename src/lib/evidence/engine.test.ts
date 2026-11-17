@@ -932,6 +932,20 @@ describe('fail-closed classification', () => {
     });
   }
 
+  it('never passes a complete-looking run whose assertions are all unnumbered', async () => {
+    const evidence = await ingestBody([
+      '1..2',
+      'ok - Scenario scenario-a: customer reads own order',
+      'ok - Scenario scenario-b: customer cannot read another order',
+    ]);
+
+    expect(evidence.status).not.toBe('passed');
+    expect(evidence.status).toBe('incomplete');
+    expect(evidence.totals).toMatchObject({ total: 2, passed: 2 });
+    expect(evidence.records.map((record) => record.status)).toEqual(['passed', 'passed']);
+    expect(evidence.warnings.some((warning) => /unnumbered/i.test(warning))).toBe(true);
+  });
+
   it('never passes a failing summary even when every assertion says ok', async () => {
     const evidence = await ingestBody([
       '1..2',

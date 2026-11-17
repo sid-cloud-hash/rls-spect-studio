@@ -109,8 +109,11 @@ native binary is permitted on the target host.
    a JSON environment that contradicts the embedded raw TAP keeps the record `incomplete`.
    Re-importing an evidence JSON re-parses its raw TAP and re-checks its recorded pack hash
    and identity against the current selection; legacy JSON without a complete recorded pack
-   identity never passes. Stored passes are re-derived from their raw TAP when state loads and
-   are downgraded if they disagree. Do not insert a hash into the file itself.
+   identity never passes. Stored passes are re-derived from their raw TAP and the current
+   authored scenario inventory when state loads: scenario ids, match classifications,
+   assertion results and record counts must agree exactly, or the record is downgraded to
+   `incomplete`. Totals are recomputed from the raw TAP rather than trusted from storage.
+   Do not insert a hash into the file itself.
 8. Build a verified execution report or JSON evidence export at
    `/app/reports?type=verified`.
 9. The repository also ships an opt-in end-to-end harness that executes a generated pack
@@ -131,7 +134,7 @@ evidence contracts.
 - All demo state is client-side. When persistence is enabled it is stored under
   `rls-spect-studio:v1` in `localStorage`; disabling persistence removes that key. Local
   storage is editable, so it is not tamper-proof; evidence records are revalidated against
-  their raw TAP on load.
+  their raw TAP and the authored scenario inventory on load.
 - The only external runtime request is the Google Fonts stylesheet and font files referenced
   by `index.html`. Self-hosting them and adding a restrictive Content-Security-Policy are
   recommended before any production deployment.
@@ -157,18 +160,21 @@ The test suite covers classification honesty rules, agreement denominators, prov
 identity-kind privilege handling, deterministic simulation, scenario creation, run
 completion, persisted-state validation and migration, report generation, TAP parsing
 including typed integrity issues (failed subtests, contradictory summaries and plans,
-numbering, conflicting target/hash headers, hosted hints), evidence classification and
-matching (including unstated, local and hosted targets, missing, matching and mismatched
-pack hashes, missing project or suite, artifact hash recomputation and JSON round-trips),
-raw-TAP-authoritative JSON imports, load-time revalidation of stored passes, generator
-preflight and foreign-scenario exclusion, combined `ALTER TABLE` parsing, deterministic
-insights, verified-report escaping and route smoke rendering. It does not claim runtime
-security coverage of any database.
+numbering including entirely unnumbered output, conflicting target/hash headers, hosted
+hints), evidence classification and matching (including unstated, local and hosted targets,
+missing, matching and mismatched pack hashes, missing project or suite, artifact hash
+recomputation and JSON round-trips), raw-TAP-authoritative JSON imports, load-time
+revalidation of stored passes against the authored scenario inventory, generator preflight
+including effective role, ownership, trigger and rewrite-rule checks, combined `ALTER TABLE`
+parsing, deterministic insights, verified-report escaping and route smoke rendering. It does
+not claim runtime security coverage of any database.
 
 `.github/workflows/pgtap-e2e.yml` additionally generates the pgTAP pack, starts a disposable
-local Supabase stack, verifies the database target is local, runs `supabase test db`, then
-runs the negative controls that disable RLS and revoke INSERT and prove the pack fails for
-those reasons before restoring the stack.
+local Supabase stack, verifies the exact project container and published DB port, runs
+`supabase test db`, then runs negative controls that disable RLS, revoke INSERT, grant
+`BYPASSRLS` to `authenticated`, transfer effective ownership, add a BEFORE DELETE trigger and
+add a rewrite rule. Each control must exit non-zero with its intended preflight diagnostic
+before `supabase db reset` restores a passing run.
 
 See [docs/BASELINE_AUDIT.md](docs/BASELINE_AUDIT.md) for the audit history and current
 finding status.
@@ -190,6 +196,16 @@ finding status.
 - The pgTAP end-to-end harness proves one generated pack against one disposable local schema
   (`public.tasks`). It does not certify other schemas or hosted projects, and the workbench
   itself still never executes the pack.
+- The runtime preflight checks the conditions it can read from the catalogs — RLS enabled,
+  `authenticated` not superuser/BYPASSRLS, no effective ownership without forced RLS, no
+  enabled user-defined trigger or non-`_RETURN` rewrite rule, and required INSERT privileges.
+  It does not certify a policy's correctness, and it conservatively rejects trigger- or
+  rule-based schemas even when they might be safe.
+- The local harness is destructive: it runs `supabase db reset`, which drops and recreates the
+  local database. It requires `RLSPECT_ALLOW_DISPOSABLE_RESET=1`, resolves the exact project
+  container and DB port from `supabase/config.toml`, and refuses ambiguous or hosted targets.
+- `localStorage` evidence is revalidated against raw TAP and the current scenario inventory,
+  but it is still editable local storage, not authenticated storage.
 - Completed run results are immutable snapshots. Review flags are live annotations on
   scenarios and do not rewrite historical runs.
 - No ESLint configuration yet; typecheck and tests are the current static gates.
