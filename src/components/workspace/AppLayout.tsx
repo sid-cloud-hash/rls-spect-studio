@@ -30,6 +30,7 @@ const navGroups: Array<{ label: string; items: NavItem[] }> = [
       { to: '/app/matrix', label: 'Access matrix', icon: 'grid' },
       { to: '/app/runs', label: 'Runs', icon: 'terminal' },
       { to: '/app/test-pack', label: 'Test pack', icon: 'download' },
+      { to: '/app/evidence', label: 'Execution evidence', icon: 'shield' },
       { to: '/app/reports', label: 'Reports', icon: 'file' },
     ],
   },
@@ -53,6 +54,8 @@ function useBreadcrumb(): string {
   if (pathname.startsWith('/app/runs/')) return 'Run evidence';
   if (pathname.startsWith('/app/runs')) return 'Runs';
   if (pathname.startsWith('/app/test-pack')) return 'Test pack';
+  if (pathname.startsWith('/app/evidence/')) return 'Evidence record';
+  if (pathname.startsWith('/app/evidence')) return 'Execution evidence';
   if (pathname.startsWith('/app/reports')) return 'Reports';
   if (pathname.startsWith('/app/scenarios')) return 'Scenario builder';
   if (pathname.startsWith('/app/docs')) return 'Docs & help';

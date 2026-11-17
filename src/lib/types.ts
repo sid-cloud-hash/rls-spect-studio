@@ -148,12 +148,112 @@ export interface Settings {
   persistence: boolean;
 }
 
+export type EvidenceFormat = 'tap' | 'pg-prove' | 'json';
+
+export type EvidenceAssertionResult = 'pass' | 'fail' | 'skip' | 'unknown';
+
+/**
+ * How an assertion relates to the authored suite. Anything other than
+ * `matched` requires manual review and can never count as a pass.
+ */
+export type EvidenceMatch = 'matched' | 'unlisted' | 'unknown-id' | 'ambiguous';
+
+/**
+ * A parsed execution is only `passed` when the plan is complete, every
+ * assertion matched exactly one scenario, and every assertion passed.
+ * `incomplete` covers partial, ambiguous and skipped evidence.
+ */
+export type ExecutionStatus = 'passed' | 'failed' | 'incomplete' | 'invalid';
+
+export type EvidenceTargetClass = 'self-declared-local' | 'self-declared-hosted' | 'unstated';
+
+export interface EvidenceAssertion {
+  number: number | null;
+  description: string;
+  result: EvidenceAssertionResult;
+  directive: 'skip' | 'todo' | null;
+  scenarioId: string | null;
+  match: EvidenceMatch;
+  have: string | null;
+  want: string | null;
+}
+
+export type EvidenceScenarioStatus = 'passed' | 'failed' | 'skipped' | 'unknown' | 'missing';
+
+export interface EvidenceScenarioRecord {
+  scenarioId: string;
+  table: string;
+  operation: Operation;
+  identityId: string;
+  expected: ExpectedResult;
+  assertionNumber: number | null;
+  assertionResult: EvidenceAssertionResult | null;
+  match: EvidenceMatch;
+  status: EvidenceScenarioStatus;
+}
+
+export interface EvidenceEnvironment {
+  supabaseCliVersion: string | null;
+  postgresVersion: string | null;
+  pgtapVersion: string | null;
+  /** Self-declared only: a hash or header cannot prove where SQL ran. */
+  targetClass: EvidenceTargetClass;
+}
+
+export interface EvidencePackIdentity {
+  projectId: string;
+  projectName: string;
+  suiteId: string;
+  suiteName: string;
+  sqlFileName: string | null;
+}
+
+export interface EvidenceTotals {
+  total: number;
+  passed: number;
+  failed: number;
+  skipped: number;
+  unknown: number;
+  missing: number;
+}
+
+/**
+ * A locally stored record of one imported execution artifact. Timestamps are
+ * recorded by this app; nothing here proves the artifact came from a
+ * particular database.
+ */
+export interface ExecutionEvidence {
+  id: string;
+  createdAt: string;
+  sourceFileName: string;
+  format: EvidenceFormat;
+  artifactSha256: string;
+  artifactBytes: number;
+  testPackSha256: string | null;
+  declaredPackSha256: string | null;
+  packIdentity: EvidencePackIdentity | null;
+  environment: EvidenceEnvironment;
+  executedAt: string | null;
+  plan: number | null;
+  assertions: EvidenceAssertion[];
+  records: EvidenceScenarioRecord[];
+  totals: EvidenceTotals;
+  status: ExecutionStatus;
+  warnings: string[];
+  errors: string[];
+  rawExcerpt: string;
+  /** Full text when small enough to keep; used for JSON export re-verification. */
+  rawTap: string | null;
+  rawComplete: boolean;
+}
+
 export interface DemoState {
-  schemaVersion: 2;
+  schemaVersion: 3;
   projects: Project[];
   suites: Suite[];
   scenarios: Scenario[];
   runs: Run[];
+  evidence: ExecutionEvidence[];
   settings: Settings;
   activeProjectId: string;
   nextRunNumber: number;

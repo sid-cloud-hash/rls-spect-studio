@@ -147,7 +147,7 @@ describe('persisted state validation and migration', () => {
   it('rejects unknown shapes and future schema versions', () => {
     expect(normalizeState(null)).toBeNull();
     expect(normalizeState('state')).toBeNull();
-    expect(normalizeState({ ...createInitialState(), schemaVersion: 3 })).toBeNull();
+    expect(normalizeState({ ...createInitialState(), schemaVersion: 4 })).toBeNull();
     expect(normalizeState({ schemaVersion: 2, projects: [] })).toBeNull();
   });
 
@@ -155,11 +155,19 @@ describe('persisted state validation and migration', () => {
     const legacy = { ...createInitialState() } as Record<string, unknown>;
     delete legacy.schemaVersion;
     const migrated = normalizeState(legacy);
-    expect(migrated?.schemaVersion).toBe(2);
+    expect(migrated?.schemaVersion).toBe(3);
     expect(migrated?.projects.length).toBeGreaterThan(0);
     for (const item of migrated?.scenarios ?? []) {
       expect(item.observation.simulated).toBe(true);
     }
+  });
+
+  it('upgrades version 2 state to an empty evidence list', () => {
+    const v2 = { ...createInitialState(), schemaVersion: 2 } as Record<string, unknown>;
+    delete v2.evidence;
+    const migrated = normalizeState(v2);
+    expect(migrated?.schemaVersion).toBe(3);
+    expect(migrated?.evidence).toEqual([]);
   });
 
   it('preserves user-created projects and scenarios', () => {

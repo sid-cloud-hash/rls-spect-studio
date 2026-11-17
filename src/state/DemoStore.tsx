@@ -21,6 +21,7 @@ import {
 } from '../lib/demoState';
 import type {
   DemoState,
+  ExecutionEvidence,
   ImportedInventory,
   Operation,
   Project,
@@ -71,6 +72,8 @@ interface DemoContextValue {
   createScenario: (input: CreateScenarioInput) => Scenario;
   toggleFlag: (scenarioId: string) => void;
   startRun: (suiteId: string) => Run | null;
+  addEvidence: (evidence: ExecutionEvidence) => void;
+  removeEvidence: (evidenceId: string) => void;
   resetDemo: () => void;
 }
 
@@ -245,6 +248,9 @@ export function DemoProvider({ children }: { children: ReactNode }) {
         suites: current.suites.filter((suite) => suite.projectId !== projectId),
         scenarios: current.scenarios.filter((scenario) => scenario.projectId !== projectId),
         runs: current.runs.filter((run) => run.projectId !== projectId),
+        evidence: current.evidence.filter(
+          (item) => item.packIdentity?.projectId !== projectId,
+        ),
         activeProjectId:
           current.activeProjectId === projectId
             ? (projects[0]?.id ?? '')
@@ -323,6 +329,17 @@ export function DemoProvider({ children }: { children: ReactNode }) {
     [state.suites, state.scenarios],
   );
 
+  const addEvidence = useCallback((evidence: ExecutionEvidence) => {
+    setState((current) => ({ ...current, evidence: [evidence, ...current.evidence] }));
+  }, []);
+
+  const removeEvidence = useCallback((evidenceId: string) => {
+    setState((current) => ({
+      ...current,
+      evidence: current.evidence.filter((item) => item.id !== evidenceId),
+    }));
+  }, []);
+
   const resetDemo = useCallback(() => {
     runTimers.current.forEach((timer) => window.clearTimeout(timer));
     runTimers.current = [];
@@ -351,6 +368,8 @@ export function DemoProvider({ children }: { children: ReactNode }) {
       createScenario,
       toggleFlag,
       startRun,
+      addEvidence,
+      removeEvidence,
       resetDemo,
     }),
     [
@@ -365,6 +384,8 @@ export function DemoProvider({ children }: { children: ReactNode }) {
       createScenario,
       toggleFlag,
       startRun,
+      addEvidence,
+      removeEvidence,
       resetDemo,
     ],
   );
