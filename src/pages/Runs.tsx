@@ -10,7 +10,7 @@ import { OutcomeSegments } from '../components/workspace/OutcomeSegments';
 import { useDemo } from '../state/DemoStore';
 import { useToast } from '../state/ToastProvider';
 import { summarizeResults } from '../lib/classify';
-import { formatDateTime, formatDuration, pluralize } from '../lib/format';
+import { formatDateTime, pluralize } from '../lib/format';
 import { useDocumentTitle } from '../lib/useDocumentTitle';
 
 export function Runs() {
@@ -178,8 +178,8 @@ export function Runs() {
               Demo run history
             </h2>
             <p className="panel__description">
-              “Agreement” compares observed results with authored intent. Review items and
-              privileged checks are excluded from the ratio.
+              “Agreement” is pass ÷ (pass + mismatch) over decided checks. Reviews stay
+              unconfirmed; not-tested and privileged checks are excluded.
             </p>
           </div>
           <div className="table-scroll">
@@ -195,7 +195,6 @@ export function Runs() {
                   <th scope="col">Status</th>
                   <th scope="col">Agreement</th>
                   <th scope="col">Signal</th>
-                  <th scope="col">Duration</th>
                   <th scope="col">
                     <span className="sr-only">Open run</span>
                   </th>
@@ -231,7 +230,9 @@ export function Runs() {
                       <td>
                         <span className="agreement-cell">
                           <span className="mono">
-                            {run.status === 'running' ? '—' : `${summary.agreementPct}%`}
+                            {run.status === 'running' || summary.decided === 0
+                              ? '—'
+                              : `${summary.agreementPct}%`}
                           </span>
                           <span className="agreement-cell__bar" aria-hidden="true">
                             <span style={{ width: `${summary.agreementPct}%` }} />
@@ -243,9 +244,6 @@ export function Runs() {
                         <span className="muted small">
                           {summary.pass} agree · {summary.review} review · {summary.fail} mismatch
                         </span>
-                      </td>
-                      <td className="mono">
-                        {run.status === 'running' ? 'Running' : formatDuration(run.durationMs)}
                       </td>
                       <td>
                         <Link

@@ -252,6 +252,11 @@ export function Docs() {
               Intent and observation are separate facts. The workbench compares them, then weighs
               evidence strength. Missing or weak evidence never becomes a pass.
             </p>
+            <p>
+              Agreement is <span className="mono">pass ÷ (pass + mismatch)</span> across decided
+              checks. Review items are unconfirmed and excluded from the denominator, as are
+              not-tested and privileged rows. A zero denominator shows “—” rather than 0%.
+            </p>
             <div className="table-scroll">
               <table className="data doc-table">
                 <thead>

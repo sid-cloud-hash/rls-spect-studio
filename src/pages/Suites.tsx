@@ -196,8 +196,8 @@ export function Suites() {
                   <div>
                     <span className="suite-card__metric-label">Agreement</span>
                     <strong>
-                      {summary.observed > 0 ? `${summary.agreementPct}%` : '—'}
-                      {summary.observed > 0 ? <small>observed</small> : <small>not run</small>}
+                      {summary.decided > 0 ? `${summary.agreementPct}%` : '—'}
+                      {summary.decided > 0 ? <small>decided</small> : <small>not run</small>}
                     </strong>
                   </div>
                   <div>

@@ -1,0 +1,261 @@
+import { describe, expect, it } from 'vitest';
+import {
+  applyRunCompletion,
+  buildScenario,
+  completeRun,
+  normalizeState,
+  observationProvenanceFor,
+} from './demoState';
+import { prepareDemoRun } from './engine';
+import { createInitialState } from '../data/fixtures';
+import type { DemoState, Run, Scenario } from './types';
+
+const createdAt = '2026-11-16T12:00:00.000Z';
+
+function scenario(overrides: Partial<Scenario> = {}): Scenario {
+  return {
+    id: 'scenario-user-1',
+    projectId: 'proj-commerce',
+    suiteId: 'suite-orbit',
+    table: 'orders',
+    operation: 'SELECT',
+    identityId: 'user-a',
+    expected: 'deny',
+    actual: 'not-run',
+    evidence: 'none',
+    rationale: 'A customer must not read another customer order.',
+    evidenceNotes: '',
+    origin: 'created',
+    createdAt,
+    flagged: false,
+    observation: observationProvenanceFor('not-run', 'created', 'user-a'),
+    ...overrides,
+  };
+}
+
+function stateWith(overrides: Partial<DemoState> = {}): DemoState {
+  return { ...createInitialState(), ...overrides };
+}
+
+describe('scenario creation', () => {
+  it('creates an untested scenario with explicit provenance', () => {
+    const created = buildScenario(
+      {
+        projectId: 'proj-commerce',
+        suiteId: 'suite-orbit',
+        table: 'orders',
+        operation: 'SELECT',
+        identityId: 'user-a',
+        expected: 'deny',
+        rationale: '',
+        evidenceNotes: '',
+      },
+      [],
+      'scenario-new',
+      createdAt,
+    );
+
+    expect(created.actual).toBe('not-run');
+    expect(created.origin).toBe('created');
+    expect(created.observation.source).toBe('demo-simulation');
+    expect(created.observation.simulated).toBe(true);
+    expect(created.rationale.length).toBeGreaterThan(0);
+    expect(created.evidenceNotes.length).toBeGreaterThan(0);
+  });
+
+  it('rejects a duplicate table, operation and identity in the same suite', () => {
+    const existing = [scenario()];
+    expect(() =>
+      buildScenario(
+        {
+          projectId: 'proj-commerce',
+          suiteId: 'suite-orbit',
+          table: 'orders',
+          operation: 'SELECT',
+          identityId: 'user-a',
+          expected: 'allow',
+          rationale: '',
+          evidenceNotes: '',
+        },
+        existing,
+        'scenario-duplicate',
+        createdAt,
+      ),
+    ).toThrow(/already exists/i);
+  });
+
+  it('allows the same check in a different suite', () => {
+    const other = scenario({ suiteId: 'suite-atlas' });
+    expect(() =>
+      buildScenario(
+        {
+          projectId: 'proj-commerce',
+          suiteId: 'suite-orbit',
+          table: 'orders',
+          operation: 'SELECT',
+          identityId: 'user-a',
+          expected: 'deny',
+          rationale: '',
+          evidenceNotes: '',
+        },
+        [other],
+        'scenario-new',
+        createdAt,
+      ),
+    ).not.toThrow();
+  });
+});
+
+describe('run completion', () => {
+  it('copies the observation onto live scenarios without rewriting history', () => {
+    const base = stateWith();
+    const target = base.scenarios[0];
+    const prepared = prepareDemoRun({
+      runId: 'RUN-0090',
+      projectId: target.projectId,
+      suiteId: target.suiteId,
+      scenarios: [target],
+      identityKinds: { [target.identityId]: 'authenticated' },
+    });
+    const started: DemoState = {
+      ...base,
+      runs: [{ ...prepared.run }, ...base.runs],
+    };
+
+    const completed = applyRunCompletion(started, 'RUN-0090', prepared.scenarios);
+    const run = completed.runs.find((item) => item.id === 'RUN-0090');
+
+    expect(run?.status).toBe('complete');
+    expect(run?.results).toHaveLength(1);
+    expect(run?.results[0].provenance.simulated).toBe(true);
+    expect(completed.scenarios[0].actual).toBe(prepared.scenarios[0].actual);
+    expect(completed.scenarios[0].observation).toEqual(prepared.scenarios[0].observation);
+
+    const historical = completed.runs.filter((item) => item.id !== 'RUN-0090');
+    expect(historical.map((item) => item.results)).toEqual(
+      base.runs.map((item) => item.results),
+    );
+  });
+
+  it('does not change a completed snapshot when completing again', () => {
+    const run: Run = createInitialState().runs[0];
+    expect(completeRun(run)).toBe(run);
+  });
+});
+
+describe('persisted state validation and migration', () => {
+  it('rejects unknown shapes and future schema versions', () => {
+    expect(normalizeState(null)).toBeNull();
+    expect(normalizeState('state')).toBeNull();
+    expect(normalizeState({ ...createInitialState(), schemaVersion: 3 })).toBeNull();
+    expect(normalizeState({ schemaVersion: 2, projects: [] })).toBeNull();
+  });
+
+  it('migrates unversioned state and upgrades it to the current version', () => {
+    const legacy = { ...createInitialState() } as Record<string, unknown>;
+    delete legacy.schemaVersion;
+    const migrated = normalizeState(legacy);
+    expect(migrated?.schemaVersion).toBe(2);
+    expect(migrated?.projects.length).toBeGreaterThan(0);
+    for (const item of migrated?.scenarios ?? []) {
+      expect(item.observation.simulated).toBe(true);
+    }
+  });
+
+  it('preserves user-created projects and scenarios', () => {
+    const base = createInitialState();
+    const userProject = {
+      id: 'proj-user',
+      name: 'User workspace',
+      schema: 'public',
+      description: 'Kept across reloads.',
+      template: 'blank' as const,
+      tables: [],
+      createdAt,
+    };
+    const userSuite = {
+      id: 'suite-user',
+      projectId: 'proj-user',
+      name: 'User suite',
+      description: '',
+      createdAt,
+    };
+    const userScenario = scenario({ id: 'scenario-user', suiteId: 'suite-user', projectId: 'proj-user' });
+
+    const normalized = normalizeState({
+      ...base,
+      projects: [...base.projects, userProject],
+      suites: [...base.suites, userSuite],
+      scenarios: [...base.scenarios, userScenario],
+      activeProjectId: 'proj-user',
+    });
+
+    expect(normalized?.projects.some((item) => item.id === 'proj-user')).toBe(true);
+    expect(normalized?.suites.some((item) => item.id === 'suite-user')).toBe(true);
+    expect(normalized?.scenarios.some((item) => item.id === 'scenario-user')).toBe(true);
+    expect(normalized?.activeProjectId).toBe('proj-user');
+  });
+
+  it('drops invalid entities but keeps valid siblings', () => {
+    const base = createInitialState();
+    const normalized = normalizeState({
+      ...base,
+      scenarios: [...base.scenarios, { id: 'broken', operation: 'TRUNCATE' }],
+      suites: [...base.suites, { id: 'orphan', projectId: 'missing', name: 'Orphan' }],
+    });
+    expect(normalized).not.toBeNull();
+    expect(normalized?.scenarios.some((item) => item.id === 'broken')).toBe(false);
+    expect(normalized?.suites.some((item) => item.id === 'orphan')).toBe(false);
+    expect(normalized?.scenarios.length).toBe(base.scenarios.length);
+  });
+
+  it('completes interrupted runs and applies their observation to scenarios', () => {
+    const base = createInitialState();
+    const target = base.scenarios[0];
+    const prepared = prepareDemoRun({
+      runId: 'RUN-0050',
+      projectId: target.projectId,
+      suiteId: target.suiteId,
+      scenarios: [target],
+      identityKinds: { [target.identityId]: 'authenticated' },
+    });
+
+    const normalized = normalizeState({ ...base, runs: [prepared.run, ...base.runs] });
+    const recovered = normalized?.runs.find((item) => item.id === 'RUN-0050');
+    const recoveredScenario = normalized?.scenarios.find((item) => item.id === target.id);
+
+    expect(recovered?.status).toBe('complete');
+    expect(recovered?.results).toHaveLength(1);
+    expect(recoveredScenario?.actual).toBe(prepared.scenarios[0].actual);
+    expect(recoveredScenario?.observation).toEqual(prepared.scenarios[0].observation);
+  });
+
+  it('clamps the next run number to the highest existing run', () => {
+    const base = createInitialState();
+    const normalized = normalizeState({ ...base, nextRunNumber: 1 });
+    expect(normalized?.nextRunNumber).toBeGreaterThan(1);
+    expect(normalized?.nextRunNumber).toBe(42);
+  });
+
+  it('repairs settings and invalid active project selections', () => {
+    const normalized = normalizeState({
+      ...createInitialState(),
+      activeProjectId: 'missing',
+      settings: { theme: 'neon' },
+    });
+    expect(normalized?.activeProjectId).toBe(normalized?.projects[0].id);
+    expect(normalized?.settings.theme).toBe('ink');
+    expect(normalized?.settings.persistence).toBe(true);
+  });
+
+  it('infers provenance for legacy results without rewriting outcomes', () => {
+    const base = createInitialState();
+    const legacyRun = JSON.parse(JSON.stringify(base.runs[0])) as Record<string, unknown>;
+    const results = legacyRun.results as Record<string, unknown>[];
+    delete results[0].provenance;
+    const normalized = normalizeState({ ...base, runs: [legacyRun, ...base.runs] });
+    const run = normalized?.runs.find((item) => item.id === legacyRun.id);
+    expect(run?.results[0].provenance.simulated).toBe(true);
+    expect(run?.results[0].outcome).toBe(base.runs[0].results[0].outcome);
+  });
+});

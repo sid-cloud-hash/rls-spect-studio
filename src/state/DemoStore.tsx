@@ -13,7 +13,12 @@ import {
   PROJECT_TEMPLATES,
   createInitialState,
 } from '../data/fixtures';
-import { DEMO_RUN_PROVENANCE, prepareDemoRun } from '../lib/engine';
+import { prepareDemoRun } from '../lib/engine';
+import {
+  applyRunCompletion,
+  buildScenario,
+  loadPersistedState,
+} from '../lib/demoState';
 import type {
   DemoState,
   ImportedInventory,
@@ -71,62 +76,6 @@ interface DemoContextValue {
 
 const DemoContext = createContext<DemoContextValue | null>(null);
 
-function normalizeState(value: unknown): DemoState | null {
-  if (!value || typeof value !== 'object') return null;
-  const candidate = value as Partial<DemoState>;
-  if (
-    !Array.isArray(candidate.projects) ||
-    !Array.isArray(candidate.suites) ||
-    !Array.isArray(candidate.scenarios) ||
-    !Array.isArray(candidate.runs)
-  ) {
-    return null;
-  }
-
-  const base = createInitialState();
-  const projects = candidate.projects as Project[];
-  if (projects.length === 0) return null;
-
-  const runningResults = candidate.runs
-    .filter((run): run is Run => Boolean(run) && run!.status === 'running')
-    .flatMap((run) => run.results ?? []);
-
-  const scenarios = (candidate.scenarios as Scenario[]).map((scenario) => {
-    const rerun = runningResults.find((result) => result.scenarioId === scenario.id);
-    return rerun ? { ...scenario, actual: rerun.actual, evidence: rerun.evidence } : scenario;
-  });
-
-  const runs = (candidate.runs as Run[]).map((run) => ({
-    ...run,
-    status: run.status === 'running' ? ('complete' as const) : run.status,
-    executionMode: run.executionMode ?? 'demo-simulation',
-    provenance: run.provenance ?? DEMO_RUN_PROVENANCE,
-  }));
-
-  return {
-    projects,
-    suites: candidate.suites as Suite[],
-    scenarios,
-    runs,
-    settings: { ...base.settings, ...(candidate.settings ?? {}) },
-    activeProjectId: projects.some((project) => project.id === candidate.activeProjectId)
-      ? (candidate.activeProjectId as string)
-      : projects[0].id,
-    nextRunNumber:
-      typeof candidate.nextRunNumber === 'number' ? candidate.nextRunNumber : base.nextRunNumber,
-  };
-}
-
-function loadState(): DemoState {
-  try {
-    const raw = window.localStorage.getItem(STORAGE_KEY);
-    if (!raw) return createInitialState();
-    return normalizeState(JSON.parse(raw)) ?? createInitialState();
-  } catch {
-    return createInitialState();
-  }
-}
-
 function createId(prefix: string, seed: string): string {
   const slug = seed
     .toLowerCase()
@@ -137,7 +86,7 @@ function createId(prefix: string, seed: string): string {
 }
 
 export function DemoProvider({ children }: { children: ReactNode }) {
-  const [state, setState] = useState<DemoState>(loadState);
+  const [state, setState] = useState<DemoState>(loadPersistedState);
   const runTimers = useRef<number[]>([]);
   const nextRunRef = useRef(state.nextRunNumber);
 
@@ -319,40 +268,12 @@ export function DemoProvider({ children }: { children: ReactNode }) {
 
   const createScenario = useCallback(
     (input: CreateScenarioInput) => {
-      const duplicate = state.scenarios.find(
-        (item) =>
-          item.suiteId === input.suiteId &&
-          item.table === input.table &&
-          item.operation === input.operation &&
-          item.identityId === input.identityId,
+      const scenario = buildScenario(
+        input,
+        state.scenarios,
+        createId('scenario', `${input.table}-${input.operation}-${input.identityId}`),
+        new Date().toISOString(),
       );
-      if (duplicate) {
-        throw new Error(
-          'A check for this table, operation and identity already exists in the suite.',
-        );
-      }
-
-      const scenario: Scenario = {
-        id: createId('scenario', `${input.table}-${input.operation}-${input.identityId}`),
-        projectId: input.projectId,
-        suiteId: input.suiteId,
-        table: input.table,
-        operation: input.operation,
-        identityId: input.identityId,
-        expected: input.expected,
-        actual: 'not-run',
-        evidence: 'none',
-        rationale:
-          input.rationale.trim() ||
-          'Expected access recorded in the workbench. Observation will remain unknown until a demo run.',
-        evidenceNotes:
-          input.evidenceNotes.trim() ||
-          'No observation yet. This check stays “Not tested” until a demo run.',
-        origin: 'created',
-        createdAt: new Date().toISOString(),
-        flagged: false,
-      };
-
       setState((current) => ({ ...current, scenarios: [...current.scenarios, scenario] }));
       return scenario;
     },
@@ -365,12 +286,6 @@ export function DemoProvider({ children }: { children: ReactNode }) {
       scenarios: current.scenarios.map((item) =>
         item.id === scenarioId ? { ...item, flagged: !item.flagged } : item,
       ),
-      runs: current.runs.map((run) => ({
-        ...run,
-        results: run.results.map((result) =>
-          result.scenarioId === scenarioId ? { ...result, flagged: !result.flagged } : result,
-        ),
-      })),
     }));
   }, []);
 
@@ -399,18 +314,7 @@ export function DemoProvider({ children }: { children: ReactNode }) {
       }));
 
       const timer = window.setTimeout(() => {
-        setState((current) => ({
-          ...current,
-          runs: current.runs.map((run) =>
-            run.id === runId ? { ...run, status: 'complete' } : run,
-          ),
-          scenarios: current.scenarios.map((item) => {
-            const observed = prepared.scenarios.find((candidate) => candidate.id === item.id);
-            return observed
-              ? { ...item, actual: observed.actual, evidence: observed.evidence }
-              : item;
-          }),
-        }));
+        setState((current) => applyRunCompletion(current, runId, prepared.scenarios));
       }, 4600);
       runTimers.current.push(timer);
 

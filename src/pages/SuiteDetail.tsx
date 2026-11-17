@@ -145,7 +145,7 @@ export function SuiteDetail() {
             </Link>
             <span>{scenarios.length} checks</span>
             <span>
-              {summary.observed > 0 ? `${summary.agreementPct}% observed agreement` : 'Not run yet'}
+              {summary.decided > 0 ? `${summary.agreementPct}% decided agreement` : 'Not run yet'}
             </span>
             <span>Created {formatDate(suite.createdAt)}</span>
             {latestRun ? (
@@ -226,8 +226,8 @@ export function SuiteDetail() {
               <>
                 <div className="suite-signal__body">
                   <div className="agreement-figure">
-                    <strong>{summary.observed > 0 ? summary.agreementPct : '—'}</strong>
-                    <span>{summary.observed > 0 ? '% observed agreement' : 'not observed yet'}</span>
+                    <strong>{summary.decided > 0 ? summary.agreementPct : '—'}</strong>
+                    <span>{summary.decided > 0 ? '% decided agreement' : 'not decided yet'}</span>
                   </div>
                   <div className="suite-signal__detail">
                     <OutcomeSegments summary={summary} />
@@ -254,8 +254,9 @@ export function SuiteDetail() {
                       </div>
                     </dl>
                     <p className="suite-signal__note">
-                      Agreement compares observed results with your stated intent. It is not a
-                      security score, and it excludes review items and privileged identities.
+                      Agreement is pass ÷ (pass + mismatch) over decided checks. Reviews stay
+                      unconfirmed; not-tested and privileged identities are excluded. It is not a
+                      security score.
                     </p>
                   </div>
                 </div>
@@ -370,7 +371,9 @@ export function SuiteDetail() {
                             <span className={`chip ${run.status === 'running' ? 'chip--accent' : ''}`}>
                               {run.status === 'running' ? 'Simulating…' : 'Complete'}
                             </span>
-                            <span className="run-mini__pct mono">{runSummary.agreementPct}%</span>
+                            <span className="run-mini__pct mono">
+                              {runSummary.decided > 0 ? `${runSummary.agreementPct}%` : '—'}
+                            </span>
                             <Icon name="arrow-right" size={15} />
                           </span>
                         </Link>

@@ -31,35 +31,43 @@ function ScrollToTop() {
   return null;
 }
 
+export function AppRoutes() {
+  return (
+    <>
+      <ScrollToTop />
+      <Routes>
+        <Route path="/" element={<Landing />} />
+        <Route path="/app" element={<AppLayout />}>
+          <Route index element={<Overview />} />
+          <Route path="projects" element={<Projects />} />
+          <Route path="projects/:projectId" element={<ProjectDetail />} />
+          <Route path="import" element={<ImportMigrations />} />
+          <Route path="inventory" element={<PolicyImports />} />
+          <Route path="inventory/:projectId" element={<PolicyInventory />} />
+          <Route path="suites" element={<Suites />} />
+          <Route path="suites/:suiteId" element={<SuiteDetail />} />
+          <Route path="matrix" element={<Matrix />} />
+          <Route path="scenarios/new" element={<ScenarioBuilder />} />
+          <Route path="runs" element={<Runs />} />
+          <Route path="runs/:runId" element={<RunDetail />} />
+          <Route path="test-pack" element={<TestPack />} />
+          <Route path="reports" element={<Reports />} />
+          <Route path="docs" element={<Docs />} />
+          <Route path="settings" element={<Settings />} />
+          <Route path="*" element={<NotFound />} />
+        </Route>
+        <Route path="*" element={<NotFound />} />
+      </Routes>
+    </>
+  );
+}
+
 export default function App() {
   return (
     <BrowserRouter>
       <ToastProvider>
         <DemoProvider>
-          <ScrollToTop />
-          <Routes>
-            <Route path="/" element={<Landing />} />
-            <Route path="/app" element={<AppLayout />}>
-              <Route index element={<Overview />} />
-              <Route path="projects" element={<Projects />} />
-              <Route path="projects/:projectId" element={<ProjectDetail />} />
-              <Route path="import" element={<ImportMigrations />} />
-              <Route path="inventory" element={<PolicyImports />} />
-              <Route path="inventory/:projectId" element={<PolicyInventory />} />
-              <Route path="suites" element={<Suites />} />
-              <Route path="suites/:suiteId" element={<SuiteDetail />} />
-              <Route path="matrix" element={<Matrix />} />
-              <Route path="scenarios/new" element={<ScenarioBuilder />} />
-              <Route path="runs" element={<Runs />} />
-              <Route path="runs/:runId" element={<RunDetail />} />
-              <Route path="test-pack" element={<TestPack />} />
-              <Route path="reports" element={<Reports />} />
-              <Route path="docs" element={<Docs />} />
-              <Route path="settings" element={<Settings />} />
-              <Route path="*" element={<NotFound />} />
-            </Route>
-            <Route path="*" element={<NotFound />} />
-          </Routes>
+          <AppRoutes />
         </DemoProvider>
       </ToastProvider>
     </BrowserRouter>

@@ -25,6 +25,23 @@ export type MatrixCellState =
 
 export type IdentityKind = 'anon' | 'authenticated' | 'privileged';
 
+/**
+ * Where an observation came from. Only `demo-simulation` and `demo-fixture`
+ * are produced in this phase; `imported` and `observed` are reserved for real
+ * pgTAP or database output and must never be inferred from demo data.
+ */
+export type ObservationSource =
+  | 'demo-simulation'
+  | 'demo-fixture'
+  | 'imported'
+  | 'observed';
+
+export interface ObservationProvenance {
+  source: ObservationSource;
+  simulated: boolean;
+  description: string;
+}
+
 export interface Identity {
   id: string;
   label: string;
@@ -85,6 +102,7 @@ export interface Scenario {
   origin: 'fixture' | 'created';
   createdAt: string;
   flagged: boolean;
+  observation: ObservationProvenance;
 }
 
 export interface ScenarioResult {
@@ -99,6 +117,7 @@ export interface ScenarioResult {
   evidenceNotes: string;
   outcome: Outcome;
   flagged: boolean;
+  provenance: ObservationProvenance;
 }
 
 export type RunExecutionMode = 'demo-simulation';
@@ -115,7 +134,6 @@ export interface Run {
   suiteId: string;
   status: 'running' | 'complete';
   startedAt: string;
-  durationMs: number;
   results: ScenarioResult[];
   note: string;
   executionMode: RunExecutionMode;
@@ -131,6 +149,7 @@ export interface Settings {
 }
 
 export interface DemoState {
+  schemaVersion: 2;
   projects: Project[];
   suites: Suite[];
   scenarios: Scenario[];
@@ -146,7 +165,10 @@ export interface RunSummary {
   review: number;
   notTested: number;
   privileged: number;
+  /** pass + fail + review — every check that produced an observation. */
   observed: number;
+  /** pass + fail — the only checks that can count toward agreement. */
+  decided: number;
   agreementPct: number;
   total: number;
 }
