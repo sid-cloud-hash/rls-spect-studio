@@ -289,6 +289,7 @@ export interface PackBinding {
   packAvailable: boolean;
   packProvenanceMatches: boolean;
   recordedIdentityMatches: boolean;
+  recordedIdentityComplete: boolean;
   testPackSha256: string | null;
   declaredPackSha256: string | null;
   recordedPackSha256: string | null;
@@ -302,6 +303,7 @@ export interface ClassifyInput {
   declaredArtifactMatches: boolean;
   errors: string[];
   forceIncomplete?: boolean;
+  jsonContradiction?: boolean;
 }
 
 /**
@@ -325,15 +327,19 @@ export function classifyExecution(input: ClassifyInput): ExecutionStatus {
     declaredArtifactMatches,
     errors,
     forceIncomplete,
+    jsonContradiction,
   } = input;
   if (errors.length > 0 || !declaredArtifactMatches) return 'invalid';
-  if (forceIncomplete) return 'incomplete';
+  if (forceIncomplete || jsonContradiction) return 'incomplete';
+  if (parsed.integrity.length > 0) return 'incomplete';
+  if (parsed.assertions.length === 0) return 'incomplete';
   if (targetClass !== 'self-declared-local') return 'incomplete';
   if (!binding.projectSelected || !binding.suiteSelected) return 'incomplete';
   if (!binding.packAvailable || !binding.testPackSha256) return 'incomplete';
   if (!binding.packProvenanceMatches || !binding.recordedIdentityMatches) {
     return 'incomplete';
   }
+  if (!binding.recordedIdentityComplete) return 'incomplete';
   if (!binding.declaredPackSha256) return 'incomplete';
   if (binding.declaredPackSha256 !== binding.testPackSha256) return 'incomplete';
   if (binding.recordedPackSha256 && binding.recordedPackSha256 !== binding.testPackSha256) {
@@ -480,6 +486,8 @@ export async function ingestEvidence(input: IngestInput): Promise<ExecutionEvide
   let recordedSuiteId: string | null = null;
   let declaredArtifactMatches = true;
   let forceIncomplete = false;
+  let jsonContradiction = false;
+  let recordedIdentityComplete = true;
   let environmentOverride: EvidenceEnvironment | null = null;
   let executedAtOverride: string | null = null;
   let rawTapText = input.text;
@@ -508,10 +516,25 @@ export async function ingestEvidence(input: IngestInput): Promise<ExecutionEvide
     recordedPackSha256 = embedded.recordedPackSha256;
     recordedProjectId = embedded.recordedProjectId;
     recordedSuiteId = embedded.recordedSuiteId;
+    recordedIdentityComplete =
+      embedded.rawTap !== null &&
+      embedded.recordedPackSha256 !== null &&
+      embedded.recordedProjectId !== null &&
+      embedded.recordedSuiteId !== null;
     declaredPackSha256 =
       parsed.environment.declaredPackSha256 ?? embedded.declaredPackSha256;
     environmentOverride = embedded.environment;
     executedAtOverride = embedded.executedAt;
+    if (embedded.rawTap !== null && embedded.environment) {
+      // The raw TAP is authoritative; a JSON environment target may only agree.
+      const rawTarget = targetClassFromText(parsed);
+      if (
+        embedded.environment.targetClass !== rawTarget &&
+        embedded.environment.targetClass !== 'unstated'
+      ) {
+        jsonContradiction = true;
+      }
+    }
   } else {
     parsed = parseTap(input.text);
     declaredPackSha256 = parsed.environment.declaredPackSha256;
@@ -586,6 +609,16 @@ export async function ingestEvidence(input: IngestInput): Promise<ExecutionEvide
       'This JSON record was exported for a different generated pack than the one currently selected. Pack identity does not match.',
     );
   }
+  if (isJson && !recordedIdentityComplete) {
+    warnings.push(
+      'This JSON record does not carry a complete recorded pack identity (pack SHA-256, project id and suite id). It remains importable but can never pass; re-export it from the run that produced it.',
+    );
+  }
+  if (jsonContradiction) {
+    warnings.push(
+      'The JSON environment target contradicts the embedded raw TAP target. The raw TAP is authoritative, so this record cannot pass.',
+    );
+  }
   if (input.scenarios.length === 0) {
     warnings.push('The selected suite has no authored scenarios to match against.');
   }
@@ -595,10 +628,12 @@ export async function ingestEvidence(input: IngestInput): Promise<ExecutionEvide
     );
   }
 
-  const environment: EvidenceEnvironment = environmentOverride ?? {
-    supabaseCliVersion: parsed.environment.supabaseCliVersion,
-    postgresVersion: parsed.environment.postgresVersion,
-    pgtapVersion: parsed.environment.pgtapVersion,
+  const environment: EvidenceEnvironment = {
+    supabaseCliVersion:
+      parsed.environment.supabaseCliVersion ?? environmentOverride?.supabaseCliVersion ?? null,
+    postgresVersion:
+      parsed.environment.postgresVersion ?? environmentOverride?.postgresVersion ?? null,
+    pgtapVersion: parsed.environment.pgtapVersion ?? environmentOverride?.pgtapVersion ?? null,
     targetClass: targetClassFromText(parsed),
   };
   if (environment.targetClass === 'self-declared-hosted') {
@@ -617,6 +652,7 @@ export async function ingestEvidence(input: IngestInput): Promise<ExecutionEvide
     packAvailable,
     packProvenanceMatches,
     recordedIdentityMatches,
+    recordedIdentityComplete,
     testPackSha256,
     declaredPackSha256,
     recordedPackSha256,
@@ -630,6 +666,7 @@ export async function ingestEvidence(input: IngestInput): Promise<ExecutionEvide
     declaredArtifactMatches,
     errors,
     forceIncomplete,
+    jsonContradiction,
   });
 
   const totals = totalsFor(parsed.plan, match.assertions, match.missing);

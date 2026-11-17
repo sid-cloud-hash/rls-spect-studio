@@ -22,7 +22,7 @@ Imported execution artifacts are parsed in the browser and are never executed or
 | Outcome classification | Expected vs observed compared with strict evidence rules | A pass is not a security certification |
 | Reports | Local HTML export, print-to-PDF and clipboard summary | No upload, no signing, no server rendering |
 | pgTAP export | Generates a test pack and README from authored checks | The pack is never run by this app |
-| Execution evidence | Imports TAP / pg_prove / RLSpect JSON output, matches assertions to authored scenario ids, binds the run to the generated pack hash, records a recomputed artifact hash and self-declared environment, classifies runs pessimistically | A parsed pass needs a self-declared local target and matching pack hash; it still does not prove who ran the tests or that the database is secure |
+| Execution evidence | Imports TAP / pg_prove / RLSpect JSON output, matches assertions to authored scenario ids, binds the run to the generated pack hash, records a recomputed artifact hash and self-declared environment, classifies runs pessimistically with typed integrity issues | A parsed pass needs a self-declared local target, matching pack hash and — for JSON — a complete recorded pack identity; it still does not prove who ran the tests or that the database is secure |
 | Verified reporting | Separate report and JSON evidence export built only from imported artifacts, worded as "Parsed assertions passed" | Not a database-wide certification; demo and verified reports never mix |
 
 ## Requirements
@@ -104,9 +104,13 @@ native binary is permitted on the target host.
    matches assertions by `Scenario <id>:` tags, recomputes the artifact hash from the
    imported bytes and only marks a run `passed` when the plan is complete, every assertion
    matched, the target is self-declared local, the generated pack belongs to the selected
-   project and suite, and the declared pack hash equals the generated pack. Re-importing an
-   evidence JSON re-checks its recorded pack hash and identity against the current
-   selection. Do not insert a hash into the file itself.
+   project and suite, and the declared pack hash equals the generated pack. A `Result: FAIL`,
+   a failed or dubious subtest, contradictory plans/summaries or numbering, a hosted hint, or
+   a JSON environment that contradicts the embedded raw TAP keeps the record `incomplete`.
+   Re-importing an evidence JSON re-parses its raw TAP and re-checks its recorded pack hash
+   and identity against the current selection; legacy JSON without a complete recorded pack
+   identity never passes. Stored passes are re-derived from their raw TAP when state loads and
+   are downgraded if they disagree. Do not insert a hash into the file itself.
 8. Build a verified execution report or JSON evidence export at
    `/app/reports?type=verified`.
 9. The repository also ships an opt-in end-to-end harness that executes a generated pack
@@ -125,7 +129,9 @@ evidence contracts.
 - No service-role key or other credential exists in the repository or the generated pack.
 - No user-uploaded source code is executed; SQL files are parsed as text only.
 - All demo state is client-side. When persistence is enabled it is stored under
-  `rls-spect-studio:v1` in `localStorage`; disabling persistence removes that key.
+  `rls-spect-studio:v1` in `localStorage`; disabling persistence removes that key. Local
+  storage is editable, so it is not tamper-proof; evidence records are revalidated against
+  their raw TAP on load.
 - The only external runtime request is the Google Fonts stylesheet and font files referenced
   by `index.html`. Self-hosting them and adding a restrictive Content-Security-Policy are
   recommended before any production deployment.
@@ -149,14 +155,20 @@ npm run build
 
 The test suite covers classification honesty rules, agreement denominators, provenance,
 identity-kind privilege handling, deterministic simulation, scenario creation, run
-completion, persisted-state validation and migration, report generation, TAP parsing,
-evidence classification and matching (including unstated, local and hosted targets, missing,
-matching and mismatched pack hashes, missing project or suite, artifact hash recomputation
-and JSON round-trips), deterministic insights, verified-report escaping and route smoke
-rendering. It does not claim runtime security coverage of any database.
+completion, persisted-state validation and migration, report generation, TAP parsing
+including typed integrity issues (failed subtests, contradictory summaries and plans,
+numbering, conflicting target/hash headers, hosted hints), evidence classification and
+matching (including unstated, local and hosted targets, missing, matching and mismatched
+pack hashes, missing project or suite, artifact hash recomputation and JSON round-trips),
+raw-TAP-authoritative JSON imports, load-time revalidation of stored passes, generator
+preflight and foreign-scenario exclusion, combined `ALTER TABLE` parsing, deterministic
+insights, verified-report escaping and route smoke rendering. It does not claim runtime
+security coverage of any database.
 
 `.github/workflows/pgtap-e2e.yml` additionally generates the pgTAP pack, starts a disposable
-local Supabase stack, verifies the database target is local, and runs `supabase test db`.
+local Supabase stack, verifies the database target is local, runs `supabase test db`, then
+runs the negative controls that disable RLS and revoke INSERT and prove the pack fails for
+those reasons before restoring the stack.
 
 See [docs/BASELINE_AUDIT.md](docs/BASELINE_AUDIT.md) for the audit history and current
 finding status.

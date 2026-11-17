@@ -811,6 +811,94 @@ describe('evidence ingestion', () => {
     expect(evidence.status).toBe('incomplete');
   });
 
+  it('never passes legacy JSON without recorded pack identity even when the selected pack matches', async () => {
+    const packHash = await sha256Hex(PACK_SQL);
+    const rawTap = passingTap(LOCAL_TARGET, packHash);
+    const rawHash = await sha256Hex(rawTap);
+    const legacy = {
+      format: 'rls-spect-evidence/v1',
+      source: { fileName: 'old-run.tap', sha256: rawHash },
+      rawTap,
+    };
+
+    const evidence = await ingestEvidence({
+      fileName: 'legacy.json',
+      text: JSON.stringify(legacy),
+      now,
+      pack: pack(),
+      project: project(),
+      suite: suite(),
+      scenarios: SCENARIOS,
+    });
+
+    expect(evidence.format).toBe('json');
+    expect(evidence.status).toBe('incomplete');
+    expect(
+      evidence.warnings.some((warning) => /pack identity|can never pass/i.test(warning)),
+    ).toBe(true);
+  });
+
+  it('derives the target only from the embedded raw TAP, never from JSON environment', async () => {
+    const packHash = await sha256Hex(PACK_SQL);
+    const hostedRawTap = passingTap('db.abcdefghijkl.supabase.co', packHash);
+
+    const json = {
+      format: 'rls-spect-evidence/v1',
+      source: { fileName: 'run.tap', sha256: await sha256Hex(hostedRawTap) },
+      pack: {
+        sha256: packHash,
+        declaredSha256: packHash,
+        identity: { projectId: 'proj-imported', suiteId: 'suite-imported' },
+      },
+      environment: { targetClass: 'self-declared-local' },
+      rawTap: hostedRawTap,
+    };
+
+    const evidence = await ingestEvidence({
+      fileName: 'target-conflict.json',
+      text: JSON.stringify(json),
+      now,
+      pack: pack(),
+      project: project(),
+      suite: suite(),
+      scenarios: SCENARIOS,
+    });
+
+    expect(evidence.environment.targetClass).toBe('self-declared-hosted');
+    expect(evidence.status).toBe('incomplete');
+    expect(evidence.warnings.some((warning) => /contradict/i.test(warning))).toBe(true);
+  });
+
+  it('never passes JSON that omits a recorded project, suite or pack hash', async () => {
+    const packHash = await sha256Hex(PACK_SQL);
+    const rawTap = passingTap(LOCAL_TARGET, packHash);
+    const base = {
+      format: 'rls-spect-evidence/v1',
+      source: { fileName: 'run.tap', sha256: await sha256Hex(rawTap) },
+      environment: { targetClass: 'self-declared-local' },
+      rawTap,
+    };
+
+    const cases = [
+      { ...base, pack: { sha256: null, declaredSha256: packHash, identity: { projectId: 'proj-imported', suiteId: 'suite-imported' } } },
+      { ...base, pack: { sha256: packHash, declaredSha256: packHash, identity: { projectId: 'proj-imported' } } },
+      { ...base, pack: { sha256: packHash, declaredSha256: packHash, identity: { suiteId: 'suite-imported' } } },
+    ];
+
+    for (const value of cases) {
+      const evidence = await ingestEvidence({
+        fileName: 'partial-identity.json',
+        text: JSON.stringify(value),
+        now,
+        pack: pack(),
+        project: project(),
+        suite: suite(),
+        scenarios: SCENARIOS,
+      });
+      expect(evidence.status).toBe('incomplete');
+    }
+  });
+
   it('rejects JSON that is not an RLSpect evidence export', async () => {
     await expect(
       ingestEvidence({
@@ -823,6 +911,75 @@ describe('evidence ingestion', () => {
         scenarios: SCENARIOS,
       }),
     ).rejects.toThrow(/rls-spect-evidence\/v1/i);
+  });
+});
+
+describe('fail-closed classification', () => {
+  async function ingestBody(body: string[]) {
+    const packHash = await sha256Hex(PACK_SQL);
+    return ingestEvidence({
+      fileName: 'run.tap',
+      text: [
+        `# target: ${LOCAL_TARGET}`,
+        `# test-pack-sha256: ${packHash}`,
+        ...body,
+      ].join('\n'),
+      now,
+      pack: pack(),
+      project: project(),
+      suite: suite(),
+      scenarios: SCENARIOS,
+    });
+  }
+
+  it('never passes a failing summary even when every assertion says ok', async () => {
+    const evidence = await ingestBody([
+      '1..2',
+      'ok 1 - Scenario scenario-a: x',
+      'ok 2 - Scenario scenario-b: y',
+      'Files=1, Tests=2',
+      'Result: FAIL',
+    ]);
+
+    expect(evidence.status).not.toBe('passed');
+    expect(evidence.status).toBe('incomplete');
+    expect(evidence.warnings.some((warning) => /Result: FAIL/i.test(warning))).toBe(true);
+  });
+
+  it('never passes contradictory plans, numbering or target metadata', async () => {
+    const conflictingPlans = await ingestBody([
+      '1..2',
+      'ok 1 - Scenario scenario-a: x',
+      'ok 2 - Scenario scenario-b: y',
+      '1..3',
+    ]);
+    expect(conflictingPlans.status).toBe('incomplete');
+
+    const outOfOrder = await ingestBody([
+      '1..2',
+      'ok 2 - Scenario scenario-a: x',
+      'ok 1 - Scenario scenario-b: y',
+    ]);
+    expect(outOfOrder.status).toBe('incomplete');
+
+    const hostedHint = await ingestEvidence({
+      fileName: 'run.tap',
+      text: [
+        `# target: ${LOCAL_TARGET}`,
+        `# test-pack-sha256: ${await sha256Hex(PACK_SQL)}`,
+        '# connection: db.abcdefghijkl.supabase.co',
+        '1..2',
+        'ok 1 - Scenario scenario-a: x',
+        'ok 2 - Scenario scenario-b: y',
+      ].join('\n'),
+      now,
+      pack: pack(),
+      project: project(),
+      suite: suite(),
+      scenarios: SCENARIOS,
+    });
+    expect(hostedHint.environment.targetClass).toBe('self-declared-hosted');
+    expect(hostedHint.status).toBe('incomplete');
   });
 });
 

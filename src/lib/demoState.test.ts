@@ -7,10 +7,75 @@ import {
   observationProvenanceFor,
 } from './demoState';
 import { prepareDemoRun } from './engine';
+import { parseTap } from './evidence/tap';
 import { createInitialState } from '../data/fixtures';
-import type { DemoState, Run, Scenario } from './types';
+import type { DemoState, ExecutionEvidence, Run, Scenario } from './types';
 
 const createdAt = '2026-11-16T12:00:00.000Z';
+
+const PACK_HASH = 'b'.repeat(64);
+const VALID_RAW_TAP = [
+  'TAP version 13',
+  '# target: local disposable stack',
+  `# test-pack-sha256: ${PACK_HASH}`,
+  '1..1',
+  'ok 1 - Scenario scenario-a: x',
+].join('\n');
+
+function passedEvidence(overrides: Partial<ExecutionEvidence> = {}): ExecutionEvidence {
+  const assertions = parseTap(VALID_RAW_TAP).assertions.map((assertion) => ({
+    ...assertion,
+    scenarioId: 'scenario-a',
+    match: 'matched' as const,
+  }));
+  return {
+    id: 'EVD-valid',
+    createdAt,
+    sourceFileName: 'run.tap',
+    format: 'tap',
+    artifactSha256: 'a'.repeat(64),
+    artifactBytes: 10,
+    testPackSha256: PACK_HASH,
+    declaredPackSha256: PACK_HASH,
+    packIdentity: {
+      projectId: 'proj-imported',
+      projectName: 'Imported',
+      suiteId: 'suite-imported',
+      suiteName: 'Imported suite',
+      sqlFileName: 'x.sql',
+    },
+    environment: {
+      supabaseCliVersion: null,
+      postgresVersion: null,
+      pgtapVersion: null,
+      targetClass: 'self-declared-local',
+    },
+    executedAt: null,
+    plan: 1,
+    assertions,
+    records: [
+      {
+        scenarioId: 'scenario-a',
+        table: 'orders',
+        operation: 'SELECT',
+        identityId: 'user-a',
+        expected: 'deny',
+        assertionNumber: 1,
+        assertionResult: 'pass',
+        match: 'matched',
+        status: 'passed',
+      },
+    ],
+    totals: { total: 1, passed: 1, failed: 0, skipped: 0, unknown: 0, missing: 0 },
+    status: 'passed',
+    warnings: [],
+    errors: [],
+    rawExcerpt: VALID_RAW_TAP,
+    rawTap: VALID_RAW_TAP,
+    rawComplete: true,
+    ...overrides,
+  };
+}
 
 function scenario(overrides: Partial<Scenario> = {}): Scenario {
   return {
@@ -238,7 +303,60 @@ describe('persisted state validation and migration', () => {
       environment: { targetClass: 'self-declared-local' },
     };
     const kept = normalizeState({ ...createInitialState(), schemaVersion: 3, evidence: [bound] });
-    expect(kept?.evidence?.[0].status).toBe('passed');
+    expect(kept?.evidence?.[0].status).toBe('incomplete');
+    expect(
+      kept?.evidence?.[0].warnings.some((warning) => /raw TAP/i.test(warning)),
+    ).toBe(true);
+  });
+
+  it('keeps a stored pass only when complete raw TAP agrees with its derived fields', () => {
+    const record = passedEvidence();
+    const normalized = normalizeState({
+      ...createInitialState(),
+      schemaVersion: 3,
+      evidence: [record],
+    });
+    expect(normalized?.evidence?.[0].status).toBe('passed');
+  });
+
+  it('downgrades a stored pass whose derived fields disagree with the raw TAP', () => {
+    const tampered = passedEvidence();
+    tampered.assertions[0].description = 'Scenario scenario-a: forged wording';
+
+    const normalized = normalizeState({
+      ...createInitialState(),
+      schemaVersion: 3,
+      evidence: [tampered],
+    });
+    expect(normalized?.evidence?.[0].status).toBe('incomplete');
+    expect(
+      normalized?.evidence?.[0].warnings.some((warning) => /raw TAP/i.test(warning)),
+    ).toBe(true);
+  });
+
+  it('downgrades a stored pass whose raw TAP is truncated or missing', () => {
+    const truncated = passedEvidence({ rawComplete: false });
+    const missing = passedEvidence({ rawTap: null });
+
+    const normalized = normalizeState({
+      ...createInitialState(),
+      schemaVersion: 3,
+      evidence: [truncated, { ...missing, id: 'EVD-missing' }],
+    });
+    expect(normalized?.evidence?.map((item) => item.status)).toEqual([
+      'incomplete',
+      'incomplete',
+    ]);
+  });
+
+  it('never upgrades an incomplete stored record with valid raw TAP', () => {
+    const incomplete = passedEvidence({ status: 'incomplete' });
+    const normalized = normalizeState({
+      ...createInitialState(),
+      schemaVersion: 3,
+      evidence: [incomplete],
+    });
+    expect(normalized?.evidence?.[0].status).toBe('incomplete');
   });
 
   it('preserves user-created projects and scenarios', () => {

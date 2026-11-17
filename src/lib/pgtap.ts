@@ -59,7 +59,8 @@ export type ExclusionCode =
   | 'privileged-role'
   | 'anon-grants-unknown'
   | 'unknown-identity'
-  | 'identity-uuid-unknown';
+  | 'identity-uuid-unknown'
+  | 'foreign-scenario';
 
 export interface GeneratedScenario {
   scenarioId: string;
@@ -477,10 +478,108 @@ function buildAssertion(
       } = current user).`,
     )}\n);`;
   }
-  return `select throws_ok(\n  ${wrapSql(query)},\n  '42501',\n  null,\n  ${qLiteral(
-    `${prefix}: a denied INSERT raises row-level security error 42501.`,
+  // A denied INSERT only demonstrates RLS when PostgreSQL rejects it with the
+  // WITH CHECK policy error. A missing privilege, constraint or trigger error
+  // has a different message and must not satisfy this assertion.
+  const rlsMessage = `new row violates row-level security policy for table "${table.name}"`;
+  return `select throws_ok(\n  ${wrapSql(query)},\n  '42501',\n  ${qLiteral(
+    rlsMessage,
+  )},\n  ${qLiteral(
+    `${prefix}: a denied INSERT is rejected by the row-level security WITH CHECK policy.`,
   )}\n);`;
 }
+
+interface PreflightTable {
+  table: ImportedTable;
+  insertColumns: string[];
+  alwaysInsertedColumns: string[];
+}
+
+/**
+ * Builds per-table runtime preflight blocks. They run as the connection role
+ * before fixtures and are not pgTAP assertions, so the plan is unchanged.
+ * A failure aborts the transaction instead of producing a misleading pass.
+ */
+function preflightFor(tables: PreflightTable[]): string[] {
+  const lines: string[] = [];
+  for (const entry of tables) {
+    const schema = qLiteral(entry.table.schema);
+    const name = qLiteral(entry.table.name);
+    const role = qLiteral('authenticated');
+    const table = entry.table;
+    lines.push(
+      `-- RLSpect preflight for ${commentText(table.displayName)}: fail closed before fixtures.`,
+      'do $rls_preflight$',
+      'declare',
+      '  v_oid oid;',
+      '  v_kind "char";',
+      '  v_rls boolean;',
+    );
+    if (entry.insertColumns.length > 0) {
+      lines.push('  v_seq_schema text;', '  v_seq_name text;', '  v_column text;');
+    }
+    lines.push(
+      'begin',
+      '  select c.oid, c.relkind, c.relrowsecurity into v_oid, v_kind, v_rls',
+      '    from pg_catalog.pg_class c',
+      '    join pg_catalog.pg_namespace n on n.oid = c.relnamespace',
+      `   where n.nspname = ${schema} and c.relname = ${name};`,
+      '  if v_oid is null then',
+      `    raise exception 'RLSpect preflight failed: relation %.% does not exist in this database.', ${schema}, ${name};`,
+      '  end if;',
+      "  if v_kind::text not in ('r', 'p') then",
+      `    raise exception 'RLSpect preflight failed: %.% is not an ordinary or partitioned table (relkind %).', ${schema}, ${name}, v_kind;`,
+      '  end if;',
+      '  if not v_rls then',
+      `    raise exception 'RLSpect preflight failed: row level security is disabled on %.%.', ${schema}, ${name};`,
+      '  end if;',
+    );
+    if (entry.insertColumns.length > 0) {
+      const provided = entry.alwaysInsertedColumns.map((column) => qLiteral(column)).join(', ');
+      lines.push(
+        '',
+        '  -- A missing privilege would surface as "permission denied for table", which must',
+        '  -- never satisfy an assertion that expects an RLS policy denial.',
+        `  if not pg_catalog.has_schema_privilege(${role}, ${schema}, 'USAGE') then`,
+        `    raise exception 'RLSpect preflight failed: role authenticated lacks USAGE on schema %.', ${schema};`,
+        '  end if;',
+      );
+      for (const column of entry.insertColumns) {
+        lines.push(
+          `  if not pg_catalog.has_column_privilege(${role}, v_oid, ${qLiteral(column)}, 'INSERT') then`,
+          `    raise exception 'RLSpect preflight failed: role authenticated lacks INSERT privilege on column %.%.%.', ${schema}, ${name}, ${qLiteral(
+            column,
+          )};`,
+          '  end if;',
+        );
+      }
+      lines.push(
+        '',
+        '  for v_seq_schema, v_seq_name, v_column in',
+        '    select sn.nspname, sc.relname, a.attname',
+        '      from pg_catalog.pg_depend d',
+        "      join pg_catalog.pg_class sc on sc.oid = d.objid and sc.relkind = 'S'",
+        '      join pg_catalog.pg_namespace sn on sn.oid = sc.relnamespace',
+        '      join pg_catalog.pg_attribute a on a.attrelid = d.refobjid and a.attnum = d.refobjsubid',
+        "     where d.refobjid = v_oid and d.deptype in ('a', 'i')",
+        '  loop',
+        `    if v_column <> all (array[${provided}]::text[]) then`,
+        `      if not pg_catalog.has_sequence_privilege(${role}, format('%I.%I', v_seq_schema, v_seq_name), 'USAGE') then`,
+        "        raise exception 'RLSpect preflight failed: role authenticated lacks USAGE on sequence %.% required by default for column %.', v_seq_schema, v_seq_name, v_column;",
+        '      end if;',
+        '    end if;',
+        '  end loop;',
+      );
+    }
+    lines.push('end', '$rls_preflight$;', '');
+  }
+  return lines;
+}
+
+function tableKey(table: ImportedTable): string {
+  return `${table.schema}.${table.name}`;
+}
+
 
 function slugify(value: string): string {
   return value
@@ -573,10 +672,21 @@ function readmeFor(
 1. Docker and the Supabase CLI are installed locally.
 2. The local database schema matches the migration files named in this pack.
 3. The \`authenticated\` role has the table privileges required by the scenarios (SELECT,
-   INSERT, UPDATE, DELETE). Missing grants make tests fail; they never make a denied
-   check pass. This pack does not grant privileges.
+   INSERT, UPDATE, DELETE). Missing grants abort the runtime preflight; they never make a
+   denied check pass. This pack does not grant privileges.
 4. The test runner connects as a role that can insert into \`auth.users\` and bypass RLS
    for fixture setup. The default \`postgres\` role used by \`supabase test db\` does this.
+
+## Runtime preflight
+
+Before any fixture or assertion, the SQL runs one \`do $rls_preflight$\` block per table
+referenced by the assertions. It aborts the file with \`RLSpect preflight failed: …\` when the
+table is missing from its schema, is not an ordinary or partitioned table, has row-level
+security disabled (read from \`pg_class.relrowsecurity\`), or — for tables with INSERT checks —
+when \`authenticated\` lacks schema \`USAGE\`, column \`INSERT\`, or a required sequence \`USAGE\`.
+The block is not a pgTAP assertion and does not change the plan. A failure means the database
+does not match the assumptions in this pack; fix the schema or grants rather than removing
+the preflight.
 
 ## Provenance
 
@@ -636,8 +746,8 @@ ${excludedRows}
 
 ## What these tests do not prove
 
-- Table or function grants, column privileges, triggers, defaults, constraints, or
-  application-level authorization.
+- Table or function grants beyond the INSERT privileges checked by the preflight, triggers,
+  defaults, constraints, or application-level authorization.
 - Policies that depend on custom claims, roles other than \`authenticated\`, joins, or
   functions are not modelled and are excluded rather than guessed.
 - Anonymous access, service-role access, and any hosted or production environment.
@@ -684,6 +794,14 @@ export function generateTestPack(input: GenerateTestPackInput): TestPackResult {
   };
 
   for (const scenario of selected) {
+    if (scenario.projectId !== input.project.id || scenario.suiteId !== input.suite.id) {
+      exclude(
+        scenario,
+        'foreign-scenario',
+        `The scenario belongs to project ${scenario.projectId} and suite ${scenario.suiteId}, not the selected project ${input.project.id} and suite ${input.suite.id}. It is never emitted under this pack's provenance.`,
+      );
+      continue;
+    }
     const identity = identityById.get(scenario.identityId);
     if (!identity) {
       exclude(
@@ -878,7 +996,7 @@ export function generateTestPack(input: GenerateTestPackInput): TestPackResult {
     suiteName: input.suite.name,
     inventoryImportedAt: inventory?.importedAt ?? null,
     files: inventory?.files.map((file) => file.name) ?? [],
-    scenarioIds: selected.map((scenario) => scenario.id),
+    scenarioIds: generated.map((item) => item.scenarioId),
   };
 
   const base = {
@@ -935,6 +1053,33 @@ export function generateTestPack(input: GenerateTestPackInput): TestPackResult {
       );
     }
 
+    const preflightTables: PreflightTable[] = [];
+    const byTable = new Map<string, Prepared[]>();
+    for (const item of prepared) {
+      const key = tableKey(item.table);
+      const group = byTable.get(key);
+      if (group) group.push(item);
+      else byTable.set(key, [item]);
+    }
+    for (const [, group] of Array.from(byTable.entries()).sort(([a], [b]) => a.localeCompare(b))) {
+      const insertSets = group
+        .filter((item) => item.scenario.operation === 'INSERT')
+        .map((item) => requiredColumns(item.table, item.ownerColumn).map((column) => column.name));
+      const insertColumns = Array.from(new Set(insertSets.flat())).sort();
+      const alwaysInsertedColumns =
+        insertSets.length === 0
+          ? []
+          : insertSets
+              .slice(1)
+              .reduce((shared, next) => shared.filter((name) => next.includes(name)), insertSets[0])
+              .sort();
+      preflightTables.push({
+        table: group[0].table,
+        insertColumns,
+        alwaysInsertedColumns,
+      });
+    }
+
     const lines: string[] = [
       '-- RLSpect Studio — generated pgTAP RLS test pack',
       '-- UNEXECUTED. Generated statically; no database was contacted.',
@@ -952,6 +1097,7 @@ export function generateTestPack(input: GenerateTestPackInput): TestPackResult {
       '',
       `select plan(${generated.length});`,
       '',
+      ...preflightFor(preflightTables),
       '-- Fixtures run as the connection role before any role switch. The whole file rolls back.',
       'insert into auth.users (id, email)',
       'values',
@@ -968,7 +1114,6 @@ export function generateTestPack(input: GenerateTestPackInput): TestPackResult {
     if (rowStatements.length > 0) {
       lines.push('', ...rowStatements);
     }
-
     let activeIdentity: string | null = null;
     for (const item of prepared) {
       if (item.scenario.identityId !== activeIdentity) {

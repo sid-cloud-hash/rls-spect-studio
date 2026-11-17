@@ -98,3 +98,103 @@ describe('TAP parsing', () => {
     expect(targetClassFromText(parsed)).toBe('self-declared-local');
   });
 });
+
+describe('TAP fail-closed integrity', () => {
+  const codes = (text: string) => parseTap(text).integrity.map((issue) => issue.code);
+
+  it('never lets a later passing summary override an earlier failure', () => {
+    const parsed = parseTap(
+      [
+        '1..1',
+        'ok 1 - Scenario scenario-a: x',
+        'Result: FAIL',
+        'All tests successful.',
+        'Result: PASS',
+      ].join('\n'),
+    );
+
+    expect(parsed.summary.result).toBe('fail');
+    expect(parsed.integrity.map((issue) => issue.code)).toEqual(
+      expect.arrayContaining(['result-fail', 'contradictory-summary']),
+    );
+  });
+
+  it('keeps dubious file results and failed subtests pessimistic', () => {
+    const parsed = parseTap(
+      [
+        '1..1',
+        'ok 1 - Scenario scenario-a: x',
+        './supabase/tests/tasks.sql .. dubious',
+        'Failed 1/1 subtests',
+        'Result: PASS',
+      ].join('\n'),
+    );
+
+    expect(parsed.summary.result).toBe('fail');
+    expect(parsed.summary.failedSubtests).toBe('1/1');
+    expect(parsed.integrity.map((issue) => issue.code)).toEqual(
+      expect.arrayContaining(['dubious-result', 'failed-subtests', 'contradictory-summary']),
+    );
+  });
+
+  it('reports repeated and conflicting plans as integrity issues', () => {
+    const repeated = parseTap('1..2\nok 1 - a: x\nok 2 - b: y\n1..2');
+    expect(repeated.integrity.map((issue) => issue.code)).toContain('repeated-plan');
+
+    const conflicting = parseTap('1..2\nok 1 - a: x\nok 2 - b: y\n1..3');
+    expect(conflicting.integrity.map((issue) => issue.code)).toContain('conflicting-plan');
+  });
+
+  it('flags a pg_prove summary count that contradicts the plan', () => {
+    const parsed = parseTap(
+      '1..2\nok 1 - Scenario scenario-a: x\nok 2 - Scenario scenario-b: y\nFiles=1, Tests=3',
+    );
+    expect(parsed.integrity.map((issue) => issue.code)).toContain('summary-plan-mismatch');
+  });
+
+  it('validates assertion numbering instead of trusting it', () => {
+    expect(codes('1..2\nok 1 - a: x\nok 1 - b: y')).toContain('assertion-number-duplicate');
+    expect(codes('1..2\nok - a: x\nok 2 - b: y')).toContain('assertion-number-mixed');
+    expect(codes('1..2\nok 2 - a: x\nok 1 - b: y')).toContain('assertion-number-out-of-order');
+    expect(codes('1..2\nok 1 - a: x\nok 3 - b: y')).toContain('assertion-number-out-of-range');
+    expect(codes('1..3\nok 1 - a: x\nok 3 - b: y')).toContain('assertion-number-missing');
+  });
+
+  it('keeps the first of conflicting target and pack hash headers', () => {
+    const parsed = parseTap(
+      [
+        '# target: local disposable stack',
+        '# target: db.abcdefghijkl.supabase.co',
+        `# test-pack-sha256: ${HASH}`,
+        `# test-pack-sha256: ${'b'.repeat(64)}`,
+        '1..1',
+        'ok 1 - Scenario scenario-a: x',
+      ].join('\n'),
+    );
+
+    expect(parsed.environment.target).toBe('local disposable stack');
+    expect(parsed.environment.declaredPackSha256).toBe(HASH);
+    expect(parsed.integrity.map((issue) => issue.code)).toEqual(
+      expect.arrayContaining(['conflicting-target', 'conflicting-pack-hash']),
+    );
+  });
+
+  it('does not let a local target header hide a hosted endpoint hint', () => {
+    const parsed = parseTap(
+      [
+        '# target: local disposable stack',
+        '# connection: db.abcdefghijkl.supabase.co',
+        '1..1',
+        'ok 1 - Scenario scenario-a: x',
+      ].join('\n'),
+    );
+
+    expect(targetClassFromText(parsed)).toBe('self-declared-hosted');
+    expect(parsed.integrity.map((issue) => issue.code)).toContain('hosted-target');
+  });
+
+  it('records bail out as a typed integrity issue', () => {
+    const parsed = parseTap('1..1\nBail out! fixture setup failed');
+    expect(parsed.integrity.map((issue) => issue.code)).toContain('bail-out');
+  });
+});

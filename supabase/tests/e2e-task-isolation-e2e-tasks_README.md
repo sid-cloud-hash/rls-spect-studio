@@ -19,10 +19,21 @@
 1. Docker and the Supabase CLI are installed locally.
 2. The local database schema matches the migration files named in this pack.
 3. The `authenticated` role has the table privileges required by the scenarios (SELECT,
-   INSERT, UPDATE, DELETE). Missing grants make tests fail; they never make a denied
-   check pass. This pack does not grant privileges.
+   INSERT, UPDATE, DELETE). Missing grants abort the runtime preflight; they never make a
+   denied check pass. This pack does not grant privileges.
 4. The test runner connects as a role that can insert into `auth.users` and bypass RLS
    for fixture setup. The default `postgres` role used by `supabase test db` does this.
+
+## Runtime preflight
+
+Before any fixture or assertion, the SQL runs one `do $rls_preflight$` block per table
+referenced by the assertions. It aborts the file with `RLSpect preflight failed: …` when the
+table is missing from its schema, is not an ordinary or partitioned table, has row-level
+security disabled (read from `pg_class.relrowsecurity`), or — for tables with INSERT checks —
+when `authenticated` lacks schema `USAGE`, column `INSERT`, or a required sequence `USAGE`.
+The block is not a pgTAP assertion and does not change the plan. A failure means the database
+does not match the assumptions in this pack; fix the schema or grants rather than removing
+the preflight.
 
 ## Provenance
 
@@ -94,8 +105,8 @@ _None._
 
 ## What these tests do not prove
 
-- Table or function grants, column privileges, triggers, defaults, constraints, or
-  application-level authorization.
+- Table or function grants beyond the INSERT privileges checked by the preflight, triggers,
+  defaults, constraints, or application-level authorization.
 - Policies that depend on custom claims, roles other than `authenticated`, joins, or
   functions are not modelled and are excluded rather than guessed.
 - Anonymous access, service-role access, and any hosted or production environment.

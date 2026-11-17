@@ -226,6 +226,40 @@ describe('migration inventory', () => {
     expect(inventory.statements[1].status).toBe('unsupported');
   });
 
+  it('parses RLS and column changes combined in one ALTER TABLE', () => {
+    const inventory = parse(
+      [
+        'CREATE TABLE public.orders (id uuid, note text);',
+        'ALTER TABLE public.orders ENABLE ROW LEVEL SECURITY, ALTER COLUMN note SET NOT NULL, ADD COLUMN IF NOT EXISTS tag text;',
+      ].join('\n'),
+    );
+
+    const orders = tableByName(inventory, 'orders');
+    expect(orders.rls).toBe('enabled');
+    expect(orders.columns.find((column) => column.name === 'note')?.nullable).toBe(false);
+    expect(orders.columns.find((column) => column.name === 'tag')).toMatchObject({
+      name: 'tag',
+      type: 'text',
+      nullable: true,
+    });
+    expect(orders.columnsComplete).toBe(true);
+    expect(inventory.statements[1].status).toBe('parsed');
+  });
+
+  it('fails closed when a combined ALTER TABLE contains an unsupported action', () => {
+    const inventory = parse(
+      [
+        'CREATE TABLE public.orders (id uuid, note text);',
+        'ALTER TABLE public.orders ENABLE ROW LEVEL SECURITY, DROP COLUMN note;',
+      ].join('\n'),
+    );
+
+    const orders = tableByName(inventory, 'orders');
+    expect(orders.rls).toBe('enabled');
+    expect(orders.columnsComplete).toBe(false);
+    expect(inventory.statements[1].status).toBe('unsupported');
+  });
+
   it('preserves quoted identifiers, schema names and roles', () => {
     const inventory = parse(
       [

@@ -45,7 +45,8 @@ A scenario is generated only when all required facts can be proven from the impo
 1. The project has an imported static inventory (`version: 2`) and the table is defined in the
    supplied files.
 2. The table declares a complete column list (`columnsComplete`), primary key, and column
-   metadata parsed from `CREATE TABLE` / `ALTER TABLE`.
+   metadata parsed from `CREATE TABLE` / `ALTER TABLE` (including combined `ALTER TABLE`
+   action lists, which are parsed fully or marked incomplete as a whole).
 3. Row-level security is explicitly **enabled** for the table in the supplied migration files.
 4. The table has exactly one primary-key column and its type is UUID. Composite or non-UUID keys
    are refused.
@@ -61,6 +62,9 @@ A scenario is generated only when all required facts can be proven from the impo
    owner mismatch.
 9. Allow/DELETE is never generated. A DELETE allow expectation is refused because it would need a
    destructive fixture assertion that this phase does not attempt.
+10. The scenario belongs to the **selected** project and suite. A scenario from another project
+    or suite is excluded with `foreign-scenario`; it is never emitted under this pack's
+    provenance and never appears in its `scenarioIds`.
 
 Scenarios that fail any check remain visible in the export table with the label **Cannot generate
 safely**, a human-readable reason, and a stable code:
@@ -83,6 +87,7 @@ safely**, a human-readable reason, and a stable code:
 | `identity-uuid-unknown` | The identity has no fixed test UUID. |
 | `privileged-role` | The scenario uses a role that bypasses RLS. |
 | `anon-grants-unknown` | Anonymous table grants are not known from the static import. |
+| `foreign-scenario` | The scenario belongs to another project or suite and cannot be emitted under the selected pack's provenance. |
 
 ## Transaction and identity pattern
 
@@ -94,6 +99,27 @@ begin;
 create extension if not exists pgtap with schema extensions;
 
 select plan(3);
+
+-- runtime preflight: not pgTAP assertions, plan unchanged
+do $rls_preflight$
+declare v_oid oid; v_kind "char"; v_rls boolean;
+begin
+  select c.oid, c.relkind, c.relrowsecurity into v_oid, v_kind, v_rls
+    from pg_catalog.pg_class c
+    join pg_catalog.pg_namespace n on n.oid = c.relnamespace
+   where n.nspname = 'public' and c.relname = 'orders';
+  if v_oid is null then
+    raise exception 'RLSpect preflight failed: relation %.% does not exist in this database.', 'public', 'orders';
+  end if;
+  if v_kind::text not in ('r', 'p') then
+    raise exception 'RLSpect preflight failed: %.% is not an ordinary or partitioned table (relkind %).', 'public', 'orders', v_kind;
+  end if;
+  if not v_rls then
+    raise exception 'RLSpect preflight failed: row level security is disabled on %.%.', 'public', 'orders';
+  end if;
+  -- INSERT privilege checks (schema USAGE, column INSERT, sequences) follow here
+end
+$rls_preflight$;
 
 -- fixture users and rows inserted as the privileged local test role
 insert into auth.users (id) values ('…') on conflict (id) do nothing;
@@ -117,10 +143,37 @@ rollback;
   UUID), so each deny check compares two different users. The synthetic fixture owner is only a
   fallback for identities without a configured counterpart.
 - Assertions use `results_eq`, `is_empty`, and `throws_ok(..., '42501', ...)`.
+- A denied INSERT matches the exact RLS `WITH CHECK` message,
+  `new row violates row-level security policy for table "<name>"`, in addition to SQLSTATE
+  `42501`. A null message would also accept "permission denied for table …" from a missing
+  grant, so it is never emitted.
 - Fixture identifiers are derived deterministically from the scenario and table names, so the
   same inputs produce the same file.
 - Dollar-quoted SQL bodies use a collision-free `$pgtap$` tag.
 - No password, connection string, project URL, API key, or service-role key is emitted.
+
+## Runtime preflight
+
+Immediately after `select plan(n)` and before any fixture or assertion, the pack emits one
+`do $rls_preflight$` block per distinct table referenced by the assertions. It fails SQL
+execution with `RLSpect preflight failed: …` when:
+
+- the relation does not exist in the expected schema;
+- its `pg_class.relkind` is not `r` (ordinary table) or `p` (partitioned table);
+- `pg_class.relrowsecurity` is false — the catalog flag is checked directly, never
+  `row_security_active()`;
+- a table with INSERT assertions is not reachable by the acting role: schema `USAGE`, column
+  `INSERT` on every inserted column, and `USAGE` on any sequence that provides a default for
+  a column the pack does not write explicitly.
+
+A preflight failure aborts the file before fixtures run, so a disabled policy or a revoked
+grant cannot produce a green assertion by accident. The block adds no pgTAP assertions and
+does not change the plan. It proves the runtime *setting*, not the correctness of the policy
+for every row: the assertions still carry that evidence.
+
+The exact denial message above was verified against the pinned local stack (Supabase CLI
+3.1.0, PostgreSQL 17.11, pgTAP 1.3.3) by the positive E2E run; the negative controls prove
+that disabling RLS or revoking INSERT makes the same pack fail for those reasons.
 
 ## Local workflow
 
@@ -182,14 +235,22 @@ Generated SQL is not evidence until you run it. Suggested process:
 
 Checked on **2026-11-17** in this repository:
 
-- `npm test`: 89 tests passed, including SQL generation, escaping, role/JWT setup, unsupported
-  schemas, determinism, absence of secrets, and cleanup/rollback assertions.
+- `npm test`: 169 tests passed, including SQL generation, escaping, role/JWT setup, unsupported
+  schemas, determinism, absence of secrets, cleanup/rollback assertions, the runtime preflight,
+  the exact denied-INSERT message, foreign-scenario exclusion and combined `ALTER TABLE` parsing.
 - `npm run typecheck`: passed.
 - `npm run build`: passed.
 - `supabase test db` (Supabase CLI 3.1.0, PostgreSQL 17.11, pgTAP 1.3.3) against a disposable
-  local stack: `Files=1, Tests=7`, `Result: PASS`. All seven ownership cases (A–G) passed, and a
-  deliberately inverted copy of case B was reported as `not ok` with `Result: FAIL`.
-- `.github/workflows/pgtap-e2e.yml` repeats the run on GitHub-hosted Ubuntu runners.
+  local stack: `Files=1, Tests=7`, `Result: PASS`. All seven ownership cases (A–G) passed,
+  including case D, which proves the pinned local stack emits exactly
+  `new row violates row-level security policy for table "tasks"` for the denied INSERT.
+- `scripts/run-pgtap-negative-controls.sh`, run locally against the same stack: disabling RLS on
+  `public.tasks` made the pack abort with `RLSpect preflight failed: row level security is
+  disabled on public.tasks`; `supabase db reset` restored a passing run; revoking INSERT from
+  `authenticated` made the pack abort with `RLSpect preflight failed: role authenticated lacks
+  INSERT privilege on column public.tasks.id`; `supabase db reset` restored `Result: PASS`.
+- `.github/workflows/pgtap-e2e.yml` repeats the positive run and both negative controls on
+  GitHub-hosted Ubuntu runners.
 
 The application still never runs the pack. See
 [docs/PGTAP_INTEGRATION_TESTING.md](PGTAP_INTEGRATION_TESTING.md) for the harness architecture,

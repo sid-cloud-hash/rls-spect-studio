@@ -14,6 +14,62 @@ create extension if not exists pgtap with schema extensions;
 
 select plan(7);
 
+-- RLSpect preflight for tasks: fail closed before fixtures.
+do $rls_preflight$
+declare
+  v_oid oid;
+  v_kind "char";
+  v_rls boolean;
+  v_seq_schema text;
+  v_seq_name text;
+  v_column text;
+begin
+  select c.oid, c.relkind, c.relrowsecurity into v_oid, v_kind, v_rls
+    from pg_catalog.pg_class c
+    join pg_catalog.pg_namespace n on n.oid = c.relnamespace
+   where n.nspname = 'public' and c.relname = 'tasks';
+  if v_oid is null then
+    raise exception 'RLSpect preflight failed: relation %.% does not exist in this database.', 'public', 'tasks';
+  end if;
+  if v_kind::text not in ('r', 'p') then
+    raise exception 'RLSpect preflight failed: %.% is not an ordinary or partitioned table (relkind %).', 'public', 'tasks', v_kind;
+  end if;
+  if not v_rls then
+    raise exception 'RLSpect preflight failed: row level security is disabled on %.%.', 'public', 'tasks';
+  end if;
+
+  -- A missing privilege would surface as "permission denied for table", which must
+  -- never satisfy an assertion that expects an RLS policy denial.
+  if not pg_catalog.has_schema_privilege('authenticated', 'public', 'USAGE') then
+    raise exception 'RLSpect preflight failed: role authenticated lacks USAGE on schema %.', 'public';
+  end if;
+  if not pg_catalog.has_column_privilege('authenticated', v_oid, 'id', 'INSERT') then
+    raise exception 'RLSpect preflight failed: role authenticated lacks INSERT privilege on column %.%.%.', 'public', 'tasks', 'id';
+  end if;
+  if not pg_catalog.has_column_privilege('authenticated', v_oid, 'owner_id', 'INSERT') then
+    raise exception 'RLSpect preflight failed: role authenticated lacks INSERT privilege on column %.%.%.', 'public', 'tasks', 'owner_id';
+  end if;
+  if not pg_catalog.has_column_privilege('authenticated', v_oid, 'title', 'INSERT') then
+    raise exception 'RLSpect preflight failed: role authenticated lacks INSERT privilege on column %.%.%.', 'public', 'tasks', 'title';
+  end if;
+
+  for v_seq_schema, v_seq_name, v_column in
+    select sn.nspname, sc.relname, a.attname
+      from pg_catalog.pg_depend d
+      join pg_catalog.pg_class sc on sc.oid = d.objid and sc.relkind = 'S'
+      join pg_catalog.pg_namespace sn on sn.oid = sc.relnamespace
+      join pg_catalog.pg_attribute a on a.attrelid = d.refobjid and a.attnum = d.refobjsubid
+     where d.refobjid = v_oid and d.deptype in ('a', 'i')
+  loop
+    if v_column <> all (array['id', 'owner_id', 'title']::text[]) then
+      if not pg_catalog.has_sequence_privilege('authenticated', format('%I.%I', v_seq_schema, v_seq_name), 'USAGE') then
+        raise exception 'RLSpect preflight failed: role authenticated lacks USAGE on sequence %.% required by default for column %.', v_seq_schema, v_seq_name, v_column;
+      end if;
+    end if;
+  end loop;
+end
+$rls_preflight$;
+
 -- Fixtures run as the connection role before any role switch. The whole file rolls back.
 insert into auth.users (id, email)
 values
@@ -67,8 +123,8 @@ set local request.jwt.claim.sub = '51c90000-0000-4000-8000-0000000000b1';
 select throws_ok(
   $pgtap$insert into "public"."tasks" ("id", "owner_id", "title") values ('72d4406a-21c4-4f44-822c-4f5d327c4fdb', '8f2a0000-0000-4000-8000-0000000000a1', 'fixture') returning 1$pgtap$,
   '42501',
-  null,
-  'Scenario e2e-case-d: a denied INSERT raises row-level security error 42501.'
+  'new row violates row-level security policy for table "tasks"',
+  'Scenario e2e-case-d: a denied INSERT is rejected by the row-level security WITH CHECK policy.'
 );
 
 -- User A · Ana Ruiz (user-a)
