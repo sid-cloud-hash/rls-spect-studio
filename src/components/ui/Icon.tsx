@@ -71,6 +71,7 @@ const paths = {
   ),
   activity: <path d="M3 12h4l2.5-7 5 14 2.5-7h4" />,
   download: <path d="M12 3v12m0 0 5-5m-5 5-5-5M4 20h16" />,
+  upload: <path d="M12 16V4m0 0 5 5m-5-5L7 9M4 20h16" />,
   printer: (
     <>
       <path d="M7 8V3h10v5M7 17H4V9h16v8h-3" />

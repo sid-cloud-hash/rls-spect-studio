@@ -3,10 +3,13 @@
 A demo-first RLS regression workbench for Supabase projects. It records what a user
 *should* be allowed to do, keeps observed results separate, classifies each check with
 explicit evidence rules, and exports a readable report plus an **unexecuted** pgTAP pack.
+Real pgTAP / pg_prove output can be imported as execution evidence and reported separately
+from the fictional demo.
 
 RLSpect Studio is deliberately not a live security scanner. Nothing in this repository
 connects to a database, authenticates a user, executes SQL, or calls a network API. Every
-observation in the product is fictional demo data, and every surface says so.
+simulated observation in the product is fictional demo data, and every surface says so.
+Imported execution artifacts are parsed in the browser and are never executed or uploaded.
 
 ## What it does today
 
@@ -19,6 +22,8 @@ observation in the product is fictional demo data, and every surface says so.
 | Outcome classification | Expected vs observed compared with strict evidence rules | A pass is not a security certification |
 | Reports | Local HTML export, print-to-PDF and clipboard summary | No upload, no signing, no server rendering |
 | pgTAP export | Generates a test pack and README from authored checks | The pack is never run by this app |
+| Execution evidence | Imports TAP / pg_prove / RLSpect JSON output, matches assertions to authored scenario ids, records hashes and environment, classifies runs pessimistically | The import proves file integrity only, not who ran it or that the database is secure |
+| Verified reporting | Separate report and JSON evidence export built only from imported artifacts | Not a database-wide certification; demo and verified reports never mix |
 
 ## Requirements
 
@@ -63,7 +68,10 @@ native binary is permitted on the target host.
 | `/app/runs` | Run history and demo-run launcher |
 | `/app/runs/:runId` | Run result ledger with provenance per row |
 | `/app/test-pack` | Unexecuted pgTAP pack preview and download |
+| `/app/evidence` | Import execution output, local history |
+| `/app/evidence/:evidenceId` | Integrity, environment, scenario evidence, assertions and deterministic observations |
 | `/app/reports` | Report preview, print, HTML download, copy summary |
+| `/app/reports?type=verified` | Verified execution report built from one imported artifact |
 | `/app/docs` | Classification rules, privacy, limits and FAQ |
 | `/app/settings` | Theme, motion, density, persistence and reset |
 
@@ -90,12 +98,18 @@ native binary is permitted on the target host.
    no credentials.
 6. To run it, use your own local Supabase stack (`supabase test db` with pgTAP installed).
    RLSpect Studio never executes the pack.
-7. The repository also ships an opt-in end-to-end harness that executes a generated pack
+7. Import the output at `/app/evidence` to record it as execution evidence. The parser
+   matches assertions by `Scenario <id>:` tags, hashes the artifact and pack, and only
+   marks a run `passed` when the plan is complete and every assertion matched.
+8. Build a verified execution report or JSON evidence export at
+   `/app/reports?type=verified`.
+9. The repository also ships an opt-in end-to-end harness that executes a generated pack
    against a disposable local stack. See
    [docs/PGTAP_INTEGRATION_TESTING.md](docs/PGTAP_INTEGRATION_TESTING.md).
 
-See [docs/SQL_IMPORT.md](docs/SQL_IMPORT.md) and [docs/PGTAP_EXPORT.md](docs/PGTAP_EXPORT.md)
-for the parser and generator contracts.
+See [docs/SQL_IMPORT.md](docs/SQL_IMPORT.md), [docs/PGTAP_EXPORT.md](docs/PGTAP_EXPORT.md)
+and [docs/VERIFIED_EVIDENCE.md](docs/VERIFIED_EVIDENCE.md) for the parser, generator and
+evidence contracts.
 
 ## Security and privacy boundaries
 
@@ -110,6 +124,9 @@ for the parser and generator contracts.
   by `index.html`. Self-hosting them and adding a restrictive Content-Security-Policy are
   recommended before any production deployment.
 - Reports are unsigned, editable HTML. They are not certifications and state their limits.
+- Imported execution evidence is parsed in the browser, stored locally, and never uploaded.
+  SHA-256 hashes prove file integrity after import; they do not prove who ran the tests,
+  where they ran, or that the environment was honest.
 
 ## Verification
 
@@ -124,8 +141,9 @@ npm run build
 
 The test suite covers classification honesty rules, agreement denominators, provenance,
 identity-kind privilege handling, deterministic simulation, scenario creation, run
-completion, persisted-state validation and migration, report generation and route smoke
-rendering. It does not claim runtime security coverage of any database.
+completion, persisted-state validation and migration, report generation, TAP parsing,
+evidence classification and matching, deterministic insights, verified-report escaping and
+route smoke rendering. It does not claim runtime security coverage of any database.
 
 `.github/workflows/pgtap-e2e.yml` additionally generates the pgTAP pack, starts a disposable
 local Supabase stack, verifies the database target is local, and runs `supabase test db`.
@@ -136,6 +154,12 @@ finding status.
 ## Known limitations
 
 - Demo runs are deterministic simulations; they are not evidence about a real RLS setup.
+- Imported evidence describes one artifact and one pack. A complete pass covers only the
+  generated assertions; it never certifies the database, other tables or untested policies.
+- TAP parsing supports the subset documented in [docs/VERIFIED_EVIDENCE.md](docs/VERIFIED_EVIDENCE.md);
+  unrecognised lines are reported, never interpreted.
+- Deterministic observations are advisory suggestions, not verified fixes. No AI provider
+  is wired in yet; the interface exists for one.
 - Static SQL parsing covers common DDL and policy statements only; unsupported statements are
   reported as warnings rather than interpreted.
 - The pgTAP end-to-end harness proves one generated pack against one disposable local schema

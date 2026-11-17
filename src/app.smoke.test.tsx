@@ -32,6 +32,9 @@ describe('route smoke rendering', () => {
     ['/app/reports', 'Turn demo evidence'],
     ['/app/import', 'Import'],
     ['/app/test-pack', 'pgTAP'],
+    ['/app/evidence', 'Import what'],
+    ['/app/evidence/EVD-missing', 'execution record'],
+    ['/app/reports?type=verified', 'Verified execution report'],
     ['/app/docs', 'Read the workbench'],
     ['/app/settings', 'Make the workbench'],
     ['/app/does-not-exist', 'Route not found'],
@@ -49,5 +52,12 @@ describe('route smoke rendering', () => {
     const html = renderRoute('/app/reports');
     expect(html).toContain('DEMO');
     expect(html).toContain('No report is uploaded anywhere');
+  });
+
+  it('keeps verified reporting separate and integrity-scoped by default', () => {
+    const html = renderRoute('/app/reports?type=verified');
+    expect(html).toContain('Verified execution report');
+    expect(html).toContain('hashes prove file integrity only');
+    expect(html).toContain('No reportable execution evidence');
   });
 });

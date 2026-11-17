@@ -12,7 +12,17 @@ import {
 import { classifyResult } from './classify';
 import type {
   DemoState,
+  EvidenceAssertion,
+  EvidenceAssertionResult,
+  EvidenceEnvironment,
+  EvidenceFormat,
+  EvidenceMatch,
+  EvidenceScenarioRecord,
+  EvidenceScenarioStatus,
+  EvidenceTargetClass,
   EvidenceTier,
+  ExecutionEvidence,
+  ExecutionStatus,
   ExpectedResult,
   IdentityKind,
   ObservationProvenance,
@@ -28,7 +38,7 @@ import type {
   Suite,
 } from './types';
 
-export const CURRENT_STATE_VERSION = 2;
+export const CURRENT_STATE_VERSION = 3;
 
 const OPERATIONS: Operation[] = ['SELECT', 'INSERT', 'UPDATE', 'DELETE'];
 const OBSERVATIONS: ObservedResult[] = ['allow', 'deny', 'unknown', 'not-run', 'privileged'];
@@ -38,6 +48,22 @@ const SOURCES: ObservationSource[] = ['demo-simulation', 'demo-fixture', 'import
 const THEMES: Settings['theme'][] = ['ink', 'paper', 'system'];
 const MOTIONS: Settings['motion'][] = ['full', 'reduced'];
 const DENSITIES: Settings['density'][] = ['comfortable', 'compact'];
+const EVIDENCE_FORMATS: EvidenceFormat[] = ['tap', 'pg-prove', 'json'];
+const EXECUTION_STATUSES: ExecutionStatus[] = ['passed', 'failed', 'incomplete', 'invalid'];
+const ASSERTION_RESULTS: EvidenceAssertionResult[] = ['pass', 'fail', 'skip', 'unknown'];
+const MATCHES: EvidenceMatch[] = ['matched', 'unlisted', 'unknown-id', 'ambiguous'];
+const SCENARIO_STATUSES: EvidenceScenarioStatus[] = [
+  'passed',
+  'failed',
+  'skipped',
+  'unknown',
+  'missing',
+];
+const TARGET_CLASSES: EvidenceTargetClass[] = [
+  'self-declared-local',
+  'self-declared-hosted',
+  'unstated',
+];
 
 type UnknownRecord = Record<string, unknown>;
 
@@ -184,6 +210,127 @@ function normalizeRun(value: unknown): Run | null {
   };
 }
 
+function asNumber(value: unknown): number | null {
+  return typeof value === 'number' && Number.isFinite(value) ? value : null;
+}
+
+function asStringArray(value: unknown, limit = 25): string[] {
+  if (!Array.isArray(value)) return [];
+  return value.filter(isString).slice(0, limit).map((item) => item.slice(0, 400));
+}
+
+function normalizeEnvironment(value: unknown): EvidenceEnvironment {
+  const candidate = isRecord(value) ? value : {};
+  return {
+    supabaseCliVersion: isString(candidate.supabaseCliVersion)
+      ? candidate.supabaseCliVersion
+      : null,
+    postgresVersion: isString(candidate.postgresVersion) ? candidate.postgresVersion : null,
+    pgtapVersion: isString(candidate.pgtapVersion) ? candidate.pgtapVersion : null,
+    targetClass: includes(TARGET_CLASSES, candidate.targetClass)
+      ? candidate.targetClass
+      : 'unstated',
+  };
+}
+
+function normalizeAssertion(value: unknown): EvidenceAssertion | null {
+  if (!isRecord(value) || !isString(value.description)) return null;
+  if (!includes(ASSERTION_RESULTS, value.result) || !includes(MATCHES, value.match)) return null;
+  return {
+    number: asNumber(value.number),
+    description: value.description.slice(0, 600),
+    result: value.result,
+    directive: value.directive === 'skip' || value.directive === 'todo' ? value.directive : null,
+    scenarioId: isString(value.scenarioId) ? value.scenarioId.slice(0, 120) : null,
+    match: value.match,
+    have: isString(value.have) ? value.have.slice(0, 600) : null,
+    want: isString(value.want) ? value.want.slice(0, 600) : null,
+  };
+}
+
+function normalizeRecord(value: unknown): EvidenceScenarioRecord | null {
+  if (!isRecord(value) || !isString(value.scenarioId) || !isString(value.identityId)) return null;
+  if (!isString(value.table) || !includes(OPERATIONS, value.operation)) return null;
+  if (!includes(['allow', 'deny'] as const, value.expected)) return null;
+  if (!includes(SCENARIO_STATUSES, value.status) || !includes(MATCHES, value.match)) return null;
+  return {
+    scenarioId: value.scenarioId,
+    table: value.table,
+    operation: value.operation,
+    identityId: value.identityId,
+    expected: value.expected as ExpectedResult,
+    assertionNumber: asNumber(value.assertionNumber),
+    assertionResult: includes(ASSERTION_RESULTS, value.assertionResult)
+      ? value.assertionResult
+      : null,
+    match: value.match,
+    status: value.status,
+  };
+}
+
+function normalizeEvidence(value: unknown): ExecutionEvidence | null {
+  if (!isRecord(value) || !isString(value.id) || !isString(value.sourceFileName)) return null;
+  if (!includes(EVIDENCE_FORMATS, value.format) || !includes(EXECUTION_STATUSES, value.status)) {
+    return null;
+  }
+  if (!Array.isArray(value.assertions) || !Array.isArray(value.records)) return null;
+  const assertions = value.assertions
+    .map(normalizeAssertion)
+    .filter((item): item is EvidenceAssertion => item !== null);
+  const records = value.records
+    .map(normalizeRecord)
+    .filter((item): item is EvidenceScenarioRecord => item !== null);
+  if (assertions.length === 0 && records.length === 0) return null;
+
+  const pack = isRecord(value.packIdentity) ? value.packIdentity : null;
+  const packIdentity =
+    pack && isString(pack.projectId) && isString(pack.projectName) && isString(pack.suiteId)
+      ? {
+          projectId: pack.projectId,
+          projectName: pack.projectName,
+          suiteId: pack.suiteId,
+          suiteName: asString(pack.suiteName),
+          sqlFileName: isString(pack.sqlFileName) ? pack.sqlFileName : null,
+        }
+      : null;
+
+  const count = (result: EvidenceAssertionResult) =>
+    assertions.filter((item) => item.result === result).length;
+
+  return {
+    id: value.id.slice(0, 120),
+    createdAt: asString(value.createdAt),
+    sourceFileName: value.sourceFileName.slice(0, 160),
+    format: value.format,
+    artifactSha256: asString(value.artifactSha256).slice(0, 128),
+    artifactBytes: asNumber(value.artifactBytes) ?? 0,
+    testPackSha256: isString(value.testPackSha256) ? value.testPackSha256.slice(0, 128) : null,
+    declaredPackSha256: isString(value.declaredPackSha256)
+      ? value.declaredPackSha256.slice(0, 128)
+      : null,
+    packIdentity,
+    environment: normalizeEnvironment(value.environment),
+    executedAt: isString(value.executedAt) ? value.executedAt.slice(0, 60) : null,
+    plan: asNumber(value.plan),
+    assertions,
+    records,
+    totals: {
+      total: asNumber(value.plan) ?? assertions.length,
+      passed: count('pass'),
+      failed: count('fail'),
+      skipped: count('skip'),
+      unknown: count('unknown'),
+      missing: records.filter((item) => item.status === 'missing').length,
+    },
+    status: value.status,
+    warnings: asStringArray(value.warnings),
+    errors: asStringArray(value.errors),
+    rawExcerpt: asString(value.rawExcerpt).slice(0, 8000),
+    rawTap: isString(value.rawTap) ? value.rawTap.slice(0, 40000) : null,
+    rawComplete: value.rawComplete === true,
+  };
+}
+
 function normalizeSettings(value: unknown): Settings {
   const candidate = isRecord(value) ? value : {};
   return {
@@ -267,12 +414,19 @@ export function normalizeState(value: unknown): DemoState | null {
       ? Math.max(value.nextRunNumber, highestRunNumber(runs) + 1)
       : Math.max(base.nextRunNumber, highestRunNumber(runs) + 1);
 
+  const evidence = Array.isArray(value.evidence)
+    ? value.evidence
+        .map(normalizeEvidence)
+        .filter((item): item is ExecutionEvidence => item !== null)
+    : [];
+
   return {
     schemaVersion: CURRENT_STATE_VERSION,
     projects,
     suites,
     scenarios: recoveredScenarios,
     runs,
+    evidence,
     settings: normalizeSettings(value.settings),
     activeProjectId:
       isString(value.activeProjectId) && projectIds.has(value.activeProjectId)

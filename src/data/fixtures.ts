@@ -1011,11 +1011,12 @@ export const DEFAULT_SETTINGS: DemoState['settings'] = {
 
 export function createInitialState(): DemoState {
   return {
-    schemaVersion: 2,
+    schemaVersion: 3,
     projects: INITIAL_PROJECTS.map((project) => ({ ...project, tables: [...project.tables] })),
     suites: INITIAL_SUITES.map((suite) => ({ ...suite })),
     scenarios: INITIAL_SCENARIOS.map((item) => ({ ...item })),
     runs: INITIAL_RUNS.map((run) => ({ ...run, results: run.results.map((r) => ({ ...r })) })),
+    evidence: [],
     settings: { ...DEFAULT_SETTINGS },
     activeProjectId: 'proj-commerce',
     nextRunNumber: 42,

@@ -20,12 +20,17 @@ import { buildReportDocument, reportFileName } from '../lib/report';
 import { formatDate, formatDateTime } from '../lib/format';
 import { useDocumentTitle } from '../lib/useDocumentTitle';
 import { cx } from '../lib/cx';
+import { ReportTabs, VerifiedReports, type ReportKind } from './VerifiedReport';
 
 export function Reports() {
   useDocumentTitle('Reports');
   const { state } = useDemo();
   const { pushToast } = useToast();
   const [searchParams] = useSearchParams();
+
+  const [kind, setKind] = useState<ReportKind>(
+    searchParams.get('type') === 'verified' ? 'verified' : 'demo',
+  );
 
   const allRuns = [...state.runs].sort((a, b) => b.startedAt.localeCompare(a.startedAt));
   const completeRuns = allRuns.filter((run) => run.status === 'complete');
@@ -48,6 +53,17 @@ export function Reports() {
       )
     : [];
   const author = preparedBy.trim() || state.settings.displayName || 'Demo operator';
+  const verifiedCount = state.evidence.filter((item) => item.status !== 'invalid').length;
+
+  if (kind === 'verified') {
+    return (
+      <VerifiedReports
+        onKindChange={setKind}
+        demoCount={completeRuns.length}
+        verifiedCount={verifiedCount}
+      />
+    );
+  }
 
   const reportPayload = () =>
     selectedRun
@@ -120,6 +136,13 @@ export function Reports() {
             <span>Local export only</span>
           </>
         }
+      />
+
+      <ReportTabs
+        kind="demo"
+        onChange={setKind}
+        demoCount={completeRuns.length}
+        verifiedCount={verifiedCount}
       />
 
       {requestedRun?.status === 'running' ? (

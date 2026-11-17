@@ -2,6 +2,7 @@ import { useEffect } from 'react';
 import { BrowserRouter, Route, Routes, useLocation } from 'react-router-dom';
 import { AppLayout } from './components/workspace/AppLayout';
 import { Docs } from './pages/Docs';
+import { EvidenceDetail, EvidenceImport } from './pages/Evidence';
 import { ImportMigrations } from './pages/ImportMigrations';
 import Landing from './pages/Landing';
 import { Matrix } from './pages/Matrix';
@@ -51,6 +52,8 @@ export function AppRoutes() {
           <Route path="runs" element={<Runs />} />
           <Route path="runs/:runId" element={<RunDetail />} />
           <Route path="test-pack" element={<TestPack />} />
+          <Route path="evidence" element={<EvidenceImport />} />
+          <Route path="evidence/:evidenceId" element={<EvidenceDetail />} />
           <Route path="reports" element={<Reports />} />
           <Route path="docs" element={<Docs />} />
           <Route path="settings" element={<Settings />} />

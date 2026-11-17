@@ -47,6 +47,7 @@ export function Docs() {
           <a href="#workflow">The workflow</a>
           <a href="#sql-import">SQL import (static)</a>
           <a href="#pgtap">pgTAP export (static)</a>
+          <a href="#evidence">Execution evidence</a>
           <a href="#rules">How outcomes are decided</a>
           <a href="#states">Matrix states</a>
           <a href="#service-role">Service role</a>
@@ -244,6 +245,38 @@ export function Docs() {
             </ul>
             <p className="muted small">
               Repository documentation: <span className="mono">docs/PGTAP_EXPORT.md</span>.
+            </p>
+          </section>
+
+          <section id="evidence" className="doc-section" aria-labelledby="docs-evidence-title">
+            <p className="eyebrow">Local parse · verified evidence</p>
+            <h2 id="docs-evidence-title">Import what actually ran</h2>
+            <p>
+              The <Link to="/app/evidence">Execution evidence</Link> page records real TAP,
+              pg_prove or RLSpect JSON output next to the pack it came from. The file is read
+              locally, hashed with SHA-256 and parsed by fixed rules. It is never executed,
+              uploaded or sent to a database.
+            </p>
+            <div className="callout callout--review">
+              <Icon name="alert" size={18} />
+              <div>
+                <p>
+                  <strong>Pessimistic by construction.</strong> A run is marked passed only when
+                  the plan is complete, every assertion matched an authored scenario, and nothing
+                  failed, skipped or went missing. Missing or malformed results are never treated
+                  as passes, and a partial run is never a full pass.
+                </p>
+              </div>
+            </div>
+            <ul className="doc-list">
+              <li>Assertions are matched strictly by a <span className="mono">Scenario &lt;id&gt;:</span> tag. Unknown, duplicate or untagged assertions force <span className="mono">incomplete</span> and ask for manual review; nothing is guessed by table or operation.</li>
+              <li>Each record stores an execution id, artifact and pack hashes, the declared hashes, file name and size, plan and totals, and the self-reported CLI, PostgreSQL and pgTAP versions.</li>
+              <li>A hash proves the file was not altered after import. It does not prove who ran it, on which machine, against which database, or that the environment was honest.</li>
+              <li>Verified execution reports are built from one imported artifact at <Link to="/app/reports?type=verified">Reports · Verified</Link>. Demo reports stay fictional and are never converted into verified ones.</li>
+              <li>Deterministic observations explain failures and suggest SQL, labelled as advisory. They are never written back over recorded results.</li>
+            </ul>
+            <p className="muted small">
+              Repository documentation: <span className="mono">docs/VERIFIED_EVIDENCE.md</span>.
             </p>
           </section>
 
