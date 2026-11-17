@@ -107,13 +107,18 @@ runs both audit commands, records their exit statuses in `audit-output/exits.txt
 human-readable summary, appends it to the workflow run summary and uploads `audit-output/`
 (both JSON reports, the exit statuses and the summary) as the `dependency-audit` artifact.
 
-Validation is fail-closed. A report counts as a clean scan only when it has the expected
-npm audit structure, every severity count (including the total) is a non-negative integer
-consistent with the severity sum and the detail entries, every vulnerability detail is
-structurally valid, there is no npm error object, and the exit status agrees: exit 0 with
-zero findings, or exit 1 with at least one finding. A malformed, missing, contradictory or
-error payload fails the job instead of being summarised as zero vulnerabilities. Findings
-remain report-only and never alter the verify job's typecheck, test, build or pgTAP
-results; the artifact is uploaded even when validation fails. GitHub retains artifacts for
-a limited period, so the artifact is the machine-readable record and this file is the
-dated human summary.
+Validation is fail-closed. A report counts as a clean scan only when it has
+`auditReportVersion: 2`, the expected npm audit structure, every severity count (including
+the total) is a non-negative integer consistent with the severity sum and the detail
+entries, every vulnerability detail is structurally valid — its package name matches its
+object key, `isDirect` is boolean, `via` contains only dependency-name strings or advisory
+objects with the required fields and types, and `nodes`, `effects`, `range` and
+`fixAvailable` have supported shapes — and the severities counted from the detail entries
+match the `info`/`low`/`moderate`/`high`/`critical` buckets in `metadata.vulnerabilities`
+for every bucket. There must be no npm error object, and the exit status must agree: exit 0
+with zero findings, or exit 1 with at least one finding. A malformed, missing,
+contradictory or error payload fails the job instead of being summarised as zero
+vulnerabilities. Findings remain report-only and never alter the verify job's typecheck,
+test, build or pgTAP results; the artifact is uploaded even when validation fails. GitHub
+retains artifacts for a limited period, so the artifact is the machine-readable record and
+this file is the dated human summary.

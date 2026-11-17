@@ -179,15 +179,18 @@ security coverage of any database.
 
 The CI `audit` job runs the summarizer's validation tests (`npm run test:audit-summary`,
 Node's built-in test runner), then both audit commands. Each report is validated fail-closed
-against its recorded exit status: expected npm audit structure, non-negative integer
-severity counts consistent with the total and the detail entries, well-formed vulnerability
-details, no npm error object, and exit 0 only with zero findings / exit 1 only with
-findings. A malformed, missing or contradictory report fails the job instead of being shown
-as a clean scan. Valid findings are report-only and never change the verify job's
-typecheck, test or build results. Exit statuses, the human-readable summary and both JSON
-reports are written into the run summary and uploaded as the `dependency-audit` artifact
-even when validation fails. See [docs/DEPENDENCY_AUDIT.md](docs/DEPENDENCY_AUDIT.md) for
-the dated findings and production impact assessment.
+against its recorded exit status: `auditReportVersion: 2`, expected npm audit structure,
+non-negative integer severity counts consistent with the total and the detail entries,
+well-formed vulnerability details (package name matching its object key, boolean `isDirect`,
+valid `via` dependency names or advisory objects, and supported `range`/`nodes`/`effects`/
+`fixAvailable` shapes), per-detail severities matching every metadata severity bucket, no
+npm error object, and exit 0 only with zero findings / exit 1 only with findings. A
+malformed, missing or contradictory report fails the job instead of being shown as a clean
+scan. Valid findings are report-only and never change the verify job's typecheck, test or
+build results. Exit statuses, the human-readable summary and both JSON reports are written
+into the run summary and uploaded as the `dependency-audit` artifact even when validation
+fails. See [docs/DEPENDENCY_AUDIT.md](docs/DEPENDENCY_AUDIT.md) for the dated findings and
+production impact assessment.
 
 `.github/workflows/pgtap-e2e.yml` additionally generates the pgTAP pack, starts a disposable
 local Supabase stack, verifies the exact project container and published DB port, runs

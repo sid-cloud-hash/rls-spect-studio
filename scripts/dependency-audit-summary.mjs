@@ -15,6 +15,39 @@ function fail(problem) {
   return { ok: false, problem };
 }
 
+function advisoryProblem(via, index) {
+  const label = `via[${index}]`;
+  if (typeof via === 'string') {
+    return via.trim() ? null : `${label} is an empty dependency name.`;
+  }
+  if (!isPlainObject(via)) {
+    return `${label} is not a dependency name or advisory object.`;
+  }
+  if (!Number.isInteger(via.source) || via.source < 0) {
+    return `${label} has an invalid advisory source.`;
+  }
+  for (const field of ['name', 'dependency', 'title', 'url', 'range']) {
+    if (typeof via[field] !== 'string') {
+      return `${label} has no ${field} string.`;
+    }
+  }
+  if (!SEVERITIES.includes(via.severity)) {
+    return `${label} has an unrecognised advisory severity.`;
+  }
+  if (!isStringArray(via.cwe)) {
+    return `${label} has malformed advisory cwe.`;
+  }
+  if (
+    !isPlainObject(via.cvss) ||
+    typeof via.cvss.score !== 'number' ||
+    !Number.isFinite(via.cvss.score) ||
+    !(typeof via.cvss.vectorString === 'string' || via.cvss.vectorString === null)
+  ) {
+    return `${label} has malformed advisory cvss.`;
+  }
+  return null;
+}
+
 /**
  * Validates one parsed npm audit report against its command exit status.
  * Anything that is not a complete, internally consistent audit document is
@@ -41,6 +74,14 @@ export function validateAuditReport(value, { exitStatus } = {}) {
   }
   if (exitStatus !== 0 && exitStatus !== 1) {
     return fail(`the audit command failed with exit status ${exitStatus}.`);
+  }
+
+  if (value.auditReportVersion !== 2) {
+    return fail(
+      `auditReportVersion is missing or is not the supported integer 2 (found ${JSON.stringify(
+        value.auditReportVersion,
+      )}).`,
+    );
   }
 
   const metadata = value.metadata;
@@ -78,14 +119,23 @@ export function validateAuditReport(value, { exitStatus } = {}) {
     if (!isPlainObject(finding)) {
       return fail(`${label} is not an object.`);
     }
+    if (finding.name !== name) {
+      return fail(
+        `${label} has name ${JSON.stringify(finding.name)}, which does not match its object key.`,
+      );
+    }
     if (!SEVERITIES.includes(finding.severity)) {
       return fail(`${label} has an unrecognised severity.`);
+    }
+    if (typeof finding.isDirect !== 'boolean') {
+      return fail(`${label} has no boolean isDirect.`);
     }
     if (!Array.isArray(finding.via)) {
       return fail(`${label} has no via array.`);
     }
-    if (!finding.via.every((via) => typeof via === 'string' || isPlainObject(via))) {
-      return fail(`${label} has a malformed via entry.`);
+    for (const [index, via] of finding.via.entries()) {
+      const problem = advisoryProblem(via, index);
+      if (problem) return fail(`${label} has a malformed via entry: ${problem}`);
     }
     if (typeof finding.range !== 'string') {
       return fail(`${label} has no range string.`);
@@ -99,7 +149,12 @@ export function validateAuditReport(value, { exitStatus } = {}) {
     const fix = finding.fixAvailable;
     if (
       typeof fix !== 'boolean' &&
-      !(isPlainObject(fix) && typeof fix.name === 'string' && typeof fix.version === 'string')
+      !(
+        isPlainObject(fix) &&
+        typeof fix.name === 'string' &&
+        typeof fix.version === 'string' &&
+        typeof fix.isSemVerMajor === 'boolean'
+      )
     ) {
       return fail(`${label} has a malformed fixAvailable.`);
     }
@@ -111,6 +166,20 @@ export function validateAuditReport(value, { exitStatus } = {}) {
         findings.length === 1 ? '' : 's'
       } but metadata.vulnerabilities.total is ${parsed.total}.`,
     );
+  }
+
+  const computed = Object.fromEntries(SEVERITIES.map((severity) => [severity, 0]));
+  for (const [, finding] of findings) {
+    computed[finding.severity] += 1;
+  }
+  const mismatches = SEVERITIES.filter(
+    (severity) => computed[severity] !== parsed[severity],
+  ).map(
+    (severity) =>
+      `"${severity}" (metadata reports ${parsed[severity]}, details contain ${computed[severity]})`,
+  );
+  if (mismatches.length > 0) {
+    return fail(`severity-count mismatch for ${mismatches.join('; ')}.`);
   }
 
   if (exitStatus === 0 && parsed.total !== 0) {
