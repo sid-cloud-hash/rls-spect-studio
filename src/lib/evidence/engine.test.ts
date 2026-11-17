@@ -599,6 +599,192 @@ describe('evidence ingestion', () => {
     ).toBe(true);
   });
 
+  it('treats a recorded JSON pack hash that conflicts with the selected pack as incomplete', async () => {
+    const packHash = await sha256Hex(PACK_SQL);
+    const original = await ingestEvidence({
+      fileName: 'run.tap',
+      text: passingTap(LOCAL_TARGET, packHash),
+      now,
+      pack: pack(),
+      project: project(),
+      suite: suite(),
+      scenarios: SCENARIOS,
+    });
+    expect(original.status).toBe('passed');
+
+    const json = JSON.parse(buildEvidenceJson(original)) as { pack: { sha256: string } };
+    json.pack.sha256 = 'd'.repeat(64);
+
+    const reimported = await ingestEvidence({
+      fileName: 'other-pack.json',
+      text: JSON.stringify(json),
+      now,
+      pack: pack(),
+      project: project(),
+      suite: suite(),
+      scenarios: SCENARIOS,
+    });
+
+    expect(reimported.status).toBe('incomplete');
+    expect(
+      reimported.warnings.some((warning) => /exported for a different generated pack/i.test(warning)),
+    ).toBe(true);
+  });
+
+  it('treats a JSON record whose TAP-declared pack hash conflicts with the selected pack as incomplete', async () => {
+    const packHash = await sha256Hex(PACK_SQL);
+    const original = await ingestEvidence({
+      fileName: 'run.tap',
+      text: passingTap(LOCAL_TARGET, packHash),
+      now,
+      pack: pack(),
+      project: project(),
+      suite: suite(),
+      scenarios: SCENARIOS,
+    });
+    expect(original.status).toBe('passed');
+
+    const otherHash = 'e'.repeat(64);
+    const json = JSON.parse(buildEvidenceJson(original)) as {
+      rawTap: string;
+      source: { sha256: string };
+      pack: { declaredSha256: string };
+    };
+    json.rawTap = json.rawTap.replace(packHash, otherHash);
+    json.source.sha256 = await sha256Hex(json.rawTap);
+    json.pack.declaredSha256 = otherHash;
+
+    const reimported = await ingestEvidence({
+      fileName: 'foreign-declaration.json',
+      text: JSON.stringify(json),
+      now,
+      pack: pack(),
+      project: project(),
+      suite: suite(),
+      scenarios: SCENARIOS,
+    });
+
+    expect(reimported.status).toBe('incomplete');
+    expect(
+      reimported.warnings.some((warning) => /different test-pack SHA-256/i.test(warning)),
+    ).toBe(true);
+  });
+
+  it('refuses a generated pack whose provenance names another project or suite', async () => {
+    const packHash = await sha256Hex(PACK_SQL);
+    const foreignSuite: TestPackResult = {
+      ...pack(),
+      provenance: { ...pack().provenance, suiteId: 'suite-other' },
+    };
+    const fromOtherSuite = await ingestEvidence({
+      fileName: 'run.tap',
+      text: passingTap(LOCAL_TARGET, packHash),
+      now,
+      pack: foreignSuite,
+      project: project(),
+      suite: suite(),
+      scenarios: SCENARIOS,
+    });
+    expect(fromOtherSuite.status).toBe('incomplete');
+    expect(
+      fromOtherSuite.warnings.some((warning) => /different project or suite/i.test(warning)),
+    ).toBe(true);
+
+    const foreignProject: TestPackResult = {
+      ...pack(),
+      provenance: { ...pack().provenance, projectId: 'proj-other' },
+    };
+    const fromOtherProject = await ingestEvidence({
+      fileName: 'run.tap',
+      text: passingTap(LOCAL_TARGET, packHash),
+      now,
+      pack: foreignProject,
+      project: project(),
+      suite: suite(),
+      scenarios: SCENARIOS,
+    });
+    expect(fromOtherProject.status).toBe('incomplete');
+  });
+
+  it('refuses JSON whose recorded pack identity names another project or suite', async () => {
+    const packHash = await sha256Hex(PACK_SQL);
+    const original = await ingestEvidence({
+      fileName: 'run.tap',
+      text: passingTap(LOCAL_TARGET, packHash),
+      now,
+      pack: pack(),
+      project: project(),
+      suite: suite(),
+      scenarios: SCENARIOS,
+    });
+    expect(original.status).toBe('passed');
+
+    const json = JSON.parse(buildEvidenceJson(original)) as {
+      pack: { identity: { suiteId: string } };
+    };
+    json.pack.identity.suiteId = 'suite-other';
+
+    const reimported = await ingestEvidence({
+      fileName: 'other-identity.json',
+      text: JSON.stringify(json),
+      now,
+      pack: pack(),
+      project: project(),
+      suite: suite(),
+      scenarios: SCENARIOS,
+    });
+
+    expect(reimported.status).toBe('incomplete');
+    expect(
+      reimported.warnings.some((warning) => /different project or suite/i.test(warning)),
+    ).toBe(true);
+  });
+
+  it('ignores recorded JSON status, totals and assertions in favour of the raw TAP', async () => {
+    const packHash = await sha256Hex(PACK_SQL);
+    const failingTap = passingTap(LOCAL_TARGET, packHash).replace(
+      'ok 2 - Scenario scenario-b',
+      'not ok 2 - Scenario scenario-b',
+    );
+    const original = await ingestEvidence({
+      fileName: 'run.tap',
+      text: failingTap,
+      now,
+      pack: pack(),
+      project: project(),
+      suite: suite(),
+      scenarios: SCENARIOS,
+    });
+    expect(original.status).toBe('failed');
+
+    const json = JSON.parse(buildEvidenceJson(original)) as {
+      execution: {
+        status: string;
+        totals: Record<string, number>;
+        assertions: unknown[];
+        records: unknown[];
+      };
+    };
+    json.execution.status = 'passed';
+    json.execution.totals = { total: 2, passed: 2, failed: 0, skipped: 0, unknown: 0, missing: 0 };
+    json.execution.assertions = [];
+    json.execution.records = [];
+
+    const reimported = await ingestEvidence({
+      fileName: 'forged-status.json',
+      text: JSON.stringify(json),
+      now,
+      pack: pack(),
+      project: project(),
+      suite: suite(),
+      scenarios: SCENARIOS,
+    });
+
+    expect(reimported.status).toBe('failed');
+    expect(reimported.totals.failed).toBe(1);
+    expect(reimported.assertions).toHaveLength(2);
+  });
+
   it('still imports older JSON exports that lack pack and environment blocks', async () => {
     const rawTap = passingTap(LOCAL_TARGET, null);
     const rawHash = await sha256Hex(rawTap);

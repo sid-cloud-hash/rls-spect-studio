@@ -103,8 +103,10 @@ native binary is permitted on the target host.
    current pack SHA-256), prepend them to your TAP output, and import the file. The parser
    matches assertions by `Scenario <id>:` tags, recomputes the artifact hash from the
    imported bytes and only marks a run `passed` when the plan is complete, every assertion
-   matched, the target is self-declared local and the declared pack hash equals the
-   generated pack. Do not insert a hash into the file itself.
+   matched, the target is self-declared local, the generated pack belongs to the selected
+   project and suite, and the declared pack hash equals the generated pack. Re-importing an
+   evidence JSON re-checks its recorded pack hash and identity against the current
+   selection. Do not insert a hash into the file itself.
 8. Build a verified execution report or JSON evidence export at
    `/app/reports?type=verified`.
 9. The repository also ships an opt-in end-to-end harness that executes a generated pack

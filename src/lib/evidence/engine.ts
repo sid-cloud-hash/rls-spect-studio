@@ -287,8 +287,11 @@ export interface PackBinding {
   projectSelected: boolean;
   suiteSelected: boolean;
   packAvailable: boolean;
+  packProvenanceMatches: boolean;
+  recordedIdentityMatches: boolean;
   testPackSha256: string | null;
   declaredPackSha256: string | null;
+  recordedPackSha256: string | null;
 }
 
 export interface ClassifyInput {
@@ -307,8 +310,11 @@ export interface ClassifyInput {
  *
  * A passing result additionally requires a self-declared local target and a
  * test-pack binding that names the exact pack currently generated for the
- * selected project and suite. A target declaration is still only a claim; it
- * is never treated as proof of the execution environment.
+ * selected project and suite. The generated pack's provenance must match the
+ * selection, and any pack hash the artifact or JSON export recorded must agree
+ * with the current pack; a conflicting hash is never outvoted by another
+ * matching one. A target declaration is still only a claim; it is never
+ * treated as proof of the execution environment.
  */
 export function classifyExecution(input: ClassifyInput): ExecutionStatus {
   const {
@@ -325,8 +331,14 @@ export function classifyExecution(input: ClassifyInput): ExecutionStatus {
   if (targetClass !== 'self-declared-local') return 'incomplete';
   if (!binding.projectSelected || !binding.suiteSelected) return 'incomplete';
   if (!binding.packAvailable || !binding.testPackSha256) return 'incomplete';
+  if (!binding.packProvenanceMatches || !binding.recordedIdentityMatches) {
+    return 'incomplete';
+  }
   if (!binding.declaredPackSha256) return 'incomplete';
   if (binding.declaredPackSha256 !== binding.testPackSha256) return 'incomplete';
+  if (binding.recordedPackSha256 && binding.recordedPackSha256 !== binding.testPackSha256) {
+    return 'incomplete';
+  }
   if (parsed.bailOut) return 'incomplete';
   if (parsed.plan === null) return 'incomplete';
   if (parsed.assertions.length < parsed.plan) return 'incomplete';
@@ -358,6 +370,8 @@ interface EmbeddedJson {
   declaredArtifactSha256: string | null;
   declaredPackSha256: string | null;
   recordedPackSha256: string | null;
+  recordedProjectId: string | null;
+  recordedSuiteId: string | null;
   environment: EvidenceEnvironment | null;
   executedAt: string | null;
   sourceFileName: string | null;
@@ -395,11 +409,15 @@ function readJsonEvidence(text: string): EmbeddedJson {
     pack && typeof pack.declaredSha256 === 'string' && SHA256_RE.test(pack.declaredSha256)
       ? pack.declaredSha256.toLowerCase()
       : null;
+  const identity = pack && isRecord(pack.identity) ? pack.identity : null;
   return {
     rawTap,
     declaredArtifactSha256,
     declaredPackSha256,
     recordedPackSha256,
+    recordedProjectId:
+      identity && typeof identity.projectId === 'string' ? identity.projectId : null,
+    recordedSuiteId: identity && typeof identity.suiteId === 'string' ? identity.suiteId : null,
     environment: environment
       ? {
           supabaseCliVersion:
@@ -458,6 +476,8 @@ export async function ingestEvidence(input: IngestInput): Promise<ExecutionEvide
   let parsed: ParsedTap;
   let declaredPackSha256: string | null = null;
   let recordedPackSha256: string | null = null;
+  let recordedProjectId: string | null = null;
+  let recordedSuiteId: string | null = null;
   let declaredArtifactMatches = true;
   let forceIncomplete = false;
   let environmentOverride: EvidenceEnvironment | null = null;
@@ -486,6 +506,8 @@ export async function ingestEvidence(input: IngestInput): Promise<ExecutionEvide
       parsed = parseTap(embedded.rawTap);
     }
     recordedPackSha256 = embedded.recordedPackSha256;
+    recordedProjectId = embedded.recordedProjectId;
+    recordedSuiteId = embedded.recordedSuiteId;
     declaredPackSha256 =
       parsed.environment.declaredPackSha256 ?? embedded.declaredPackSha256;
     environmentOverride = embedded.environment;
@@ -516,10 +538,29 @@ export async function ingestEvidence(input: IngestInput): Promise<ExecutionEvide
   const testPackSha256 = input.pack?.sqlFile
     ? await sha256Hex(input.pack.sqlFile.contents)
     : null;
+  const packProvenanceMatches =
+    input.pack !== null &&
+    input.project !== null &&
+    input.suite !== null &&
+    input.pack.provenance.projectId === input.project.id &&
+    input.pack.provenance.suiteId === input.suite.id;
+  const recordedIdentityMatches =
+    (!recordedProjectId || !input.project || recordedProjectId === input.project.id) &&
+    (!recordedSuiteId || !input.suite || recordedSuiteId === input.suite.id);
 
   if (!input.project || !input.suite) {
     warnings.push(
       'No project and suite were selected, so this artifact cannot be bound to a generated pack.',
+    );
+  }
+  if (input.pack && input.project && input.suite && !packProvenanceMatches) {
+    warnings.push(
+      'The generated pack belongs to a different project or suite than the one selected. A matching SQL hash cannot bind this run, so it cannot pass.',
+    );
+  }
+  if (!recordedIdentityMatches) {
+    warnings.push(
+      'This JSON record was exported for a different project or suite than the one currently selected. Pack identity does not match, so this run cannot pass.',
     );
   }
   if (!testPackSha256) {
@@ -574,8 +615,11 @@ export async function ingestEvidence(input: IngestInput): Promise<ExecutionEvide
     projectSelected: Boolean(input.project),
     suiteSelected: Boolean(input.suite),
     packAvailable,
+    packProvenanceMatches,
+    recordedIdentityMatches,
     testPackSha256,
     declaredPackSha256,
+    recordedPackSha256,
   };
 
   const status = classifyExecution({
