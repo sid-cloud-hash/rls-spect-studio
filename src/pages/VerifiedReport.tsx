@@ -12,6 +12,7 @@ import {
   evidenceFormatLabels,
   executionStatusLabels,
   scenarioStatusLabels,
+  targetClassLabels,
 } from '../lib/evidence/engine';
 import { formatBytes, formatDate, formatDateTime } from '../lib/format';
 import { generateInsights, INSIGHT_DISCLAIMER, type ExecutionInsight } from '../lib/insights';
@@ -348,9 +349,10 @@ export function VerifiedReports({
 
               <p className="report-warning">
                 <strong>Scope and trust.</strong> This report reflects only the imported artifact and
-                its plan. Missing assertions are never treated as passes, a partial run is never
-                labelled “fully passed”, and hashes prove file integrity only — not who ran the
-                tests, where they ran, or whether the database is secure.
+                its plan. A parsed pass requires a self-declared local target and the exact hash of the
+                currently generated pack. Missing assertions are never treated as passes, a partial run
+                is never labelled “fully passed”, and hashes prove file integrity only. The target and
+                environment are self-declared and are not independently authenticated.
               </p>
 
               <section className="report-section" aria-labelledby="verified-summary-heading">
@@ -379,7 +381,7 @@ export function VerifiedReports({
                 </div>
                 <p className="report-note">
                   {evidence.status === 'passed'
-                    ? 'Every planned assertion that maps to an authored check passed. This still does not certify the database as a whole.'
+                    ? 'Every planned assertion that maps to an authored check passed, with a self-declared local target and a matching test-pack hash. This still does not certify the database as a whole.'
                     : evidence.status === 'failed'
                       ? 'At least one assertion failed. Treat the covered policies as needing remediation before re-running.'
                       : 'The artifact is partial, ambiguous or self-declared out of scope. It cannot support a passing conclusion.'}
@@ -413,13 +415,7 @@ export function VerifiedReports({
                   </div>
                   <div>
                     <dt>Target class</dt>
-                    <dd>
-                      {evidence.environment.targetClass === 'self-declared-local'
-                        ? 'Self-declared local'
-                        : evidence.environment.targetClass === 'self-declared-hosted'
-                          ? 'Self-declared hosted'
-                          : 'Unstated'}
-                    </dd>
+                    <dd>{targetClassLabels[evidence.environment.targetClass]}</dd>
                   </div>
                   <div>
                     <dt>Supabase CLI</dt>
@@ -587,8 +583,13 @@ export function VerifiedReports({
                     recorded results.
                   </li>
                   <li>
-                    The environment values are self-reported by the artifact; RLSpect Studio did not
-                    observe them.
+                    The environment values and target are self-declared by the artifact, not
+                    independently authenticated. RLSpect Studio did not observe them.
+                  </li>
+                  <li>
+                    A passing result requires a self-declared local target and the exact SHA-256 of the
+                    pack generated for the selected suite. A target declaration is a claim, not proof of
+                    where the tests ran.
                   </li>
                 </ul>
               </section>

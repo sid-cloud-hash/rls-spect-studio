@@ -20,6 +20,7 @@ import {
   matchLabels,
   scenarioStatusLabels,
   sha256Hex,
+  targetClassLabels,
 } from '../lib/evidence/engine';
 import { generateInsights, type ExecutionInsight } from '../lib/insights';
 import { generateTestPack } from '../lib/pgtap';
@@ -37,11 +38,18 @@ const STATUS_ICONS: Record<ExecutionStatus, IconName> = {
   invalid: 'x',
 };
 
+const STATUS_SHORT: Record<ExecutionStatus, string> = {
+  passed: 'Parsed pass',
+  failed: 'Parsed failures',
+  incomplete: 'Incomplete',
+  invalid: 'Invalid',
+};
+
 export function EvidenceStatusPill({ status, full = false }: { status: ExecutionStatus; full?: boolean }) {
   return (
     <span className={cx('evidence-status', `evidence-status--${status}`)} title={executionStatusLabels[status]}>
       <Icon name={STATUS_ICONS[status]} size={13} />
-      {full ? executionStatusLabels[status] : executionStatusLabels[status].replace('Executed · ', '')}
+      {full ? executionStatusLabels[status] : STATUS_SHORT[status]}
     </span>
   );
 }
@@ -127,6 +135,44 @@ export function EvidenceImport() {
     [project, suite, suiteScenarios],
   );
 
+  const [packSha256, setPackSha256] = useState<string | null>(null);
+  useEffect(() => {
+    let cancelled = false;
+    setPackSha256(null);
+    const contents = pack?.sqlFile?.contents;
+    if (!contents) return;
+    sha256Hex(contents)
+      .then((hash) => {
+        if (!cancelled) setPackSha256(hash);
+      })
+      .catch(() => {
+        if (!cancelled) setPackSha256(null);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [pack]);
+
+  const metadataBlock = packSha256
+    ? `# target: local disposable Supabase stack\n# test-pack-sha256: ${packSha256}`
+    : '';
+
+  const copyMetadata = async () => {
+    if (!metadataBlock) return;
+    try {
+      await navigator.clipboard.writeText(metadataBlock);
+      pushToast(
+        'Local evidence metadata copied. Prepend it to your TAP output before importing.',
+        'success',
+      );
+    } catch {
+      pushToast(
+        'Clipboard access is unavailable in this browser. Select and copy the two lines manually.',
+        'error',
+      );
+    }
+  };
+
   const history = [...state.evidence].sort((a, b) => b.createdAt.localeCompare(a.createdAt));
 
   const ingest = async (file: File) => {
@@ -211,9 +257,10 @@ export function EvidenceImport() {
         <Icon name="shield" size={18} />
         <p>
           This page never turns generated tests into executed ones. An artifact only becomes
-          <strong> executed</strong> when its output is imported and parsed. A SHA-256 hash shows the
-          file was not altered afterwards — it does not prove who ran it, where it ran, or that a
-          database is secure.
+          <strong> imported execution evidence</strong> when its output is imported and parsed, and it
+          can pass only with a self-declared local target and the exact SHA-256 of the pack currently
+          generated for the selected suite. A hash shows the file was not altered afterwards — it does
+          not authenticate the environment, who ran the tests, or prove a database is secure.
         </p>
       </div>
 
@@ -293,6 +340,26 @@ export function EvidenceImport() {
                   </p>
                 </div>
               )}
+
+              {metadataBlock ? (
+                <div className="evidence-binding">
+                  <div className="evidence-binding__head">
+                    <span className="chip chip--plain">SELF-DECLARED LOCAL</span>
+                    <span className="small muted">Not independently verified</span>
+                  </div>
+                  <p className="field-hint">
+                    A parsed pass requires this exact pack hash and a self-declared local target. The
+                    hash is computed in this browser from the selected suite; copy it again if checks,
+                    identities or the generator change.
+                  </p>
+                  <pre className="evidence-meta-lines" aria-label="Local evidence metadata">
+                    {metadataBlock}
+                  </pre>
+                  <Button variant="secondary" size="sm" icon="copy" onClick={copyMetadata}>
+                    Copy local evidence metadata
+                  </Button>
+                </div>
+              ) : null}
             </div>
 
             <label
@@ -341,12 +408,20 @@ export function EvidenceImport() {
 
             <div className="evidence-import__note">
               <Icon name="terminal" size={15} />
-              <span>
-                Typical capture: <span className="mono">supabase test db --debug &gt; run.tap</span>, or a{' '}
-                <span className="mono">psql -f tests.sql</span> TAP stream. Include the{' '}
-                <span className="mono"># artifact-sha256:</span> and pack metadata lines when you can —
-                they let this studio re-verify the file.
-              </span>
+              <div>
+                <p>
+                  <strong>How to capture evidence.</strong> With the project and suite selected, copy
+                  the two metadata lines above. Run the generated pack against a disposable local
+                  stack (<span className="mono">supabase test db --debug &gt; run.tap</span> or a{' '}
+                  <span className="mono">psql</span> TAP run), prepend the copied lines to that output,
+                  then import the file here.
+                </p>
+                <p>
+                  The target is <strong>self-declared local</strong>; the studio does not independently
+                  verify it. The artifact SHA-256 is calculated from the exact imported bytes — do not
+                  insert a hash into the file itself.
+                </p>
+              </div>
             </div>
           </section>
 
@@ -607,8 +682,9 @@ export function EvidenceDetail() {
             {evidence.totals.missing} authored scenarios without a matching assertion.
           </p>
           <p className="evidence-banner__scope">
-            Scope: one test pack for {evidence.packIdentity?.suiteName ?? 'an unbound suite'}. This does
-            not certify the whole database, other tables, or policies outside the pack.
+            Scope: one test pack for {evidence.packIdentity?.suiteName ?? 'an unbound suite'}. A parsed
+            pass requires a self-declared local target and the exact matching pack hash. This does not
+            certify the whole database, other tables, or policies outside the pack.
           </p>
         </div>
         <EvidenceTotals evidence={evidence} />
@@ -659,7 +735,7 @@ export function EvidenceDetail() {
               <dd>{evidenceFormatLabels[evidence.format]}</dd>
             </div>
             <div>
-              <dt>Artifact SHA-256</dt>
+              <dt>Artifact SHA-256 (recomputed)</dt>
               <dd className="mono evidence-hash">{evidence.artifactSha256}</dd>
             </div>
             <div>
@@ -673,7 +749,7 @@ export function EvidenceDetail() {
               </dd>
             </div>
             <div>
-              <dt>Declared pack hash</dt>
+              <dt>Declared pack SHA-256</dt>
               <dd className="mono evidence-hash">
                 {evidence.declaredPackSha256 ?? 'Not declared in the artifact'}
               </dd>
@@ -689,14 +765,15 @@ export function EvidenceDetail() {
           </dl>
           <HashCheck evidence={evidence} />
           <p className="evidence-limits">
-            A hash proves the file was not altered after import. It does not prove who ran the tests,
-            on which machine, against which database, or that the environment was honest.
+            The artifact hash was recomputed from the exact imported bytes. A hash proves file
+            integrity only. It does not prove who ran the tests, on which machine, against which
+            database, or that the environment was honest.
           </p>
         </section>
 
         <section className="panel" aria-labelledby="evidence-env-heading">
           <div className="panel__head">
-            <p className="eyebrow">Self-reported</p>
+            <p className="eyebrow">Self-declared · not authenticated</p>
             <h2 className="panel__title panel__title--sm" id="evidence-env-heading">
               Environment
             </h2>
@@ -712,13 +789,7 @@ export function EvidenceDetail() {
             </div>
             <div>
               <dt>Target class</dt>
-              <dd>
-                {evidence.environment.targetClass === 'self-declared-local'
-                  ? 'Self-declared local'
-                  : evidence.environment.targetClass === 'self-declared-hosted'
-                    ? 'Self-declared hosted'
-                    : 'Unstated'}
-              </dd>
+              <dd>{targetClassLabels[evidence.environment.targetClass]}</dd>
             </div>
             <div>
               <dt>Supabase CLI</dt>
@@ -745,15 +816,24 @@ export function EvidenceDetail() {
               <dd className="mono">{evidence.packIdentity?.sqlFileName ?? 'Not recorded'}</dd>
             </div>
           </dl>
-          {evidence.environment.targetClass === 'self-declared-hosted' ? (
+          {evidence.environment.targetClass === 'self-declared-local' ? (
+            <div className="evidence-hash-note">
+              <Icon name="info" size={15} />
+              <span>
+                Self-declared local target. Environment not independently authenticated.
+              </span>
+            </div>
+          ) : (
             <div className="evidence-hash-note is-warning">
               <Icon name="alert" size={15} />
               <span>
-                The artifact mentions a hosted target. This studio cannot verify that claim and
-                treats the run as incomplete for certification purposes.
+                {evidence.environment.targetClass === 'self-declared-hosted'
+                  ? 'The artifact self-declares a hosted target. Hosted evidence is never accepted as a parsed pass.'
+                  : 'The artifact does not declare a target. Evidence without a self-declared local target stays incomplete.'}{' '}
+                This studio cannot verify the environment.
               </span>
             </div>
-          ) : null}
+          )}
         </section>
       </div>
 

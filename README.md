@@ -22,8 +22,8 @@ Imported execution artifacts are parsed in the browser and are never executed or
 | Outcome classification | Expected vs observed compared with strict evidence rules | A pass is not a security certification |
 | Reports | Local HTML export, print-to-PDF and clipboard summary | No upload, no signing, no server rendering |
 | pgTAP export | Generates a test pack and README from authored checks | The pack is never run by this app |
-| Execution evidence | Imports TAP / pg_prove / RLSpect JSON output, matches assertions to authored scenario ids, records hashes and environment, classifies runs pessimistically | The import proves file integrity only, not who ran it or that the database is secure |
-| Verified reporting | Separate report and JSON evidence export built only from imported artifacts | Not a database-wide certification; demo and verified reports never mix |
+| Execution evidence | Imports TAP / pg_prove / RLSpect JSON output, matches assertions to authored scenario ids, binds the run to the generated pack hash, records a recomputed artifact hash and self-declared environment, classifies runs pessimistically | A parsed pass needs a self-declared local target and matching pack hash; it still does not prove who ran the tests or that the database is secure |
+| Verified reporting | Separate report and JSON evidence export built only from imported artifacts, worded as "Parsed assertions passed" | Not a database-wide certification; demo and verified reports never mix |
 
 ## Requirements
 
@@ -98,9 +98,13 @@ native binary is permitted on the target host.
    no credentials.
 6. To run it, use your own local Supabase stack (`supabase test db` with pgTAP installed).
    RLSpect Studio never executes the pack.
-7. Import the output at `/app/evidence` to record it as execution evidence. The parser
-   matches assertions by `Scenario <id>:` tags, hashes the artifact and pack, and only
-   marks a run `passed` when the plan is complete and every assertion matched.
+7. Import the output at `/app/evidence` to record it as imported execution evidence. Copy the
+   two metadata lines shown there (`# target: local disposable Supabase stack` and the
+   current pack SHA-256), prepend them to your TAP output, and import the file. The parser
+   matches assertions by `Scenario <id>:` tags, recomputes the artifact hash from the
+   imported bytes and only marks a run `passed` when the plan is complete, every assertion
+   matched, the target is self-declared local and the declared pack hash equals the
+   generated pack. Do not insert a hash into the file itself.
 8. Build a verified execution report or JSON evidence export at
    `/app/reports?type=verified`.
 9. The repository also ships an opt-in end-to-end harness that executes a generated pack
@@ -125,8 +129,10 @@ evidence contracts.
   recommended before any production deployment.
 - Reports are unsigned, editable HTML. They are not certifications and state their limits.
 - Imported execution evidence is parsed in the browser, stored locally, and never uploaded.
-  SHA-256 hashes prove file integrity after import; they do not prove who ran the tests,
-  where they ran, or that the environment was honest.
+  SHA-256 is recomputed from the imported bytes; a hash inside a file is never trusted as
+  authentication. The execution target and environment are self-declared and not
+  independently verified. Hashes do not prove who ran the tests, where they ran, or that
+  the environment was honest.
 
 ## Verification
 
@@ -142,8 +148,10 @@ npm run build
 The test suite covers classification honesty rules, agreement denominators, provenance,
 identity-kind privilege handling, deterministic simulation, scenario creation, run
 completion, persisted-state validation and migration, report generation, TAP parsing,
-evidence classification and matching, deterministic insights, verified-report escaping and
-route smoke rendering. It does not claim runtime security coverage of any database.
+evidence classification and matching (including unstated, local and hosted targets, missing,
+matching and mismatched pack hashes, missing project or suite, artifact hash recomputation
+and JSON round-trips), deterministic insights, verified-report escaping and route smoke
+rendering. It does not claim runtime security coverage of any database.
 
 `.github/workflows/pgtap-e2e.yml` additionally generates the pgTAP pack, starts a disposable
 local Supabase stack, verifies the database target is local, and runs `supabase test db`.
@@ -156,6 +164,9 @@ finding status.
 - Demo runs are deterministic simulations; they are not evidence about a real RLS setup.
 - Imported evidence describes one artifact and one pack. A complete pass covers only the
   generated assertions; it never certifies the database, other tables or untested policies.
+- The execution target is a declaration inside the artifact. The studio cannot prove the
+  tests ran on a local disposable stack, on the declared machine, or against the declared
+  schema; environment values are self-reported.
 - TAP parsing supports the subset documented in [docs/VERIFIED_EVIDENCE.md](docs/VERIFIED_EVIDENCE.md);
   unrecognised lines are reported, never interpreted.
 - Deterministic observations are advisory suggestions, not verified fixes. No AI provider
