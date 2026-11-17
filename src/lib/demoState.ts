@@ -297,6 +297,27 @@ function normalizeEvidence(value: unknown): ExecutionEvidence | null {
   const count = (result: EvidenceAssertionResult) =>
     assertions.filter((item) => item.result === result).length;
 
+  const environment = normalizeEnvironment(value.environment);
+  const testPackSha256 = isString(value.testPackSha256)
+    ? value.testPackSha256.slice(0, 128)
+    : null;
+  const declaredPackSha256 = isString(value.declaredPackSha256)
+    ? value.declaredPackSha256.slice(0, 128)
+    : null;
+  const boundPass =
+    environment.targetClass === 'self-declared-local' &&
+    Boolean(packIdentity) &&
+    Boolean(testPackSha256) &&
+    testPackSha256 === declaredPackSha256;
+  const status: ExecutionStatus =
+    value.status === 'passed' && !boundPass ? 'incomplete' : value.status;
+  const warnings = asStringArray(value.warnings);
+  if (status !== value.status) {
+    warnings.push(
+      'Reclassified as incomplete on load: a parsed pass requires a self-declared local target and a matching test-pack SHA-256. This record was stored under the older rule.',
+    );
+  }
+
   return {
     id: value.id.slice(0, 120),
     createdAt: asString(value.createdAt),
@@ -304,12 +325,10 @@ function normalizeEvidence(value: unknown): ExecutionEvidence | null {
     format: value.format,
     artifactSha256: asString(value.artifactSha256).slice(0, 128),
     artifactBytes: asNumber(value.artifactBytes) ?? 0,
-    testPackSha256: isString(value.testPackSha256) ? value.testPackSha256.slice(0, 128) : null,
-    declaredPackSha256: isString(value.declaredPackSha256)
-      ? value.declaredPackSha256.slice(0, 128)
-      : null,
+    testPackSha256,
+    declaredPackSha256,
     packIdentity,
-    environment: normalizeEnvironment(value.environment),
+    environment,
     executedAt: isString(value.executedAt) ? value.executedAt.slice(0, 60) : null,
     plan: asNumber(value.plan),
     assertions,
@@ -322,8 +341,8 @@ function normalizeEvidence(value: unknown): ExecutionEvidence | null {
       unknown: count('unknown'),
       missing: records.filter((item) => item.status === 'missing').length,
     },
-    status: value.status,
-    warnings: asStringArray(value.warnings),
+    status,
+    warnings,
     errors: asStringArray(value.errors),
     rawExcerpt: asString(value.rawExcerpt).slice(0, 8000),
     rawTap: isString(value.rawTap) ? value.rawTap.slice(0, 40000) : null,

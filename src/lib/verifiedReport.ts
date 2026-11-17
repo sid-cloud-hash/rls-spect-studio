@@ -7,6 +7,7 @@ import {
   evidenceFormatLabels,
   matchLabels,
   scenarioStatusLabels,
+  targetClassLabels,
 } from './evidence/engine';
 import type { ExecutionEvidence } from './types';
 
@@ -30,8 +31,8 @@ export function evidenceJsonFileName(evidence: ExecutionEvidence): string {
 }
 
 function statusHeadline(evidence: ExecutionEvidence): string {
-  if (evidence.status === 'passed') return 'Executed and passed';
-  if (evidence.status === 'failed') return 'Executed with failures';
+  if (evidence.status === 'passed') return 'Parsed assertions passed';
+  if (evidence.status === 'failed') return 'Parsed assertions failed';
   return 'Incomplete evidence';
 }
 
@@ -222,7 +223,7 @@ export function buildVerifiedReportDocument({
     <div><dt>Status</dt><dd>${e(executionStatusLabels[evidence.status])}</dd></div>
     <div><dt>Source file</dt><dd>${e(evidence.sourceFileName)}</dd></div>
     <div><dt>Plan</dt><dd>${evidence.plan === null ? 'Not declared' : evidence.plan}</dd></div>
-    <div><dt>Hash check</dt><dd>${evidence.errors.length === 0 ? 'Artifact hash recorded' : 'Unverified'}</dd></div>
+    <div><dt>Artifact hash</dt><dd>${evidence.errors.length === 0 ? 'Recomputed from imported bytes' : 'Unverified'}</dd></div>
   </dl>
 
   <p class="warning"><strong>Scope.</strong> This report is derived only from one imported execution artifact. It proves what that artifact recorded for one generated pack; it does not certify the database, prove who ran the tests, or cover untested tables and identities.</p>
@@ -242,17 +243,17 @@ export function buildVerifiedReportDocument({
   <p class="hash">SHA-256 ${e(evidence.artifactSha256)}</p>
   <p class="muted">${evidence.artifactBytes} bytes · ${e(evidenceFormatLabels[evidence.format])}</p>
   <h3>Generated test pack</h3>
-  <p class="hash">SHA-256 ${e(evidence.testPackSha256 ?? 'not available')}</p>
-  ${evidence.declaredPackSha256 ? `<p class="hash">Declared in artifact: ${e(evidence.declaredPackSha256)}</p>` : ''}
+  <p class="hash">Recomputed pack SHA-256: ${e(evidence.testPackSha256 ?? 'not available')}</p>
+  ${evidence.declaredPackSha256 ? `<p class="hash">Declared in artifact: ${e(evidence.declaredPackSha256)}</p>` : '<p class="muted">The artifact declares no test-pack SHA-256; pack identity cannot be proven.</p>'}
   ${pack?.sqlFileName ? `<p class="mono">${e(pack.sqlFileName)}</p>` : '<p class="muted">No generated SQL file was bound to this import.</p>'}
-  <p class="lede">A SHA-256 hash proves that a file is byte-identical to what was hashed. It does not prove authenticity of the execution environment, who produced the file, or that the SQL was run against any particular database.</p>
+  <p class="lede">A parsed pass requires the declared pack hash to equal the pack generated for the selected project and suite. A SHA-256 hash proves that a file is byte-identical to what was hashed. It does not prove authenticity of the execution environment, who produced the file, or that the SQL was run against any particular database.</p>
 
   <h2>Execution environment</h2>
   <dl class="meta">
     <div><dt>Supabase CLI</dt><dd>${e(env.supabaseCliVersion ?? 'Not recorded')}</dd></div>
     <div><dt>PostgreSQL</dt><dd>${e(env.postgresVersion ?? 'Not recorded')}</dd></div>
     <div><dt>pgTAP</dt><dd>${e(env.pgtapVersion ?? 'Not recorded')}</dd></div>
-    <div><dt>Target (self-declared)</dt><dd>${e(env.targetClass)}</dd></div>
+    <div><dt>Target (self-declared)</dt><dd>${e(targetClassLabels[env.targetClass])}</dd></div>
   </dl>
 
   <h2>Assertions</h2>
@@ -307,8 +308,8 @@ export function buildVerifiedReportDocument({
   <h2>Limitations</h2>
   <ul class="plain">
     <li>Evidence covers only the assertions in this generated pack. Untested tables, operations, identities and edge cases remain untested.</li>
-    <li>Hashes prove file integrity only, not the authenticity of the execution environment.</li>
-    <li>The target classification is self-declared text in the artifact; it is not verified.</li>
+    <li>Hashes prove file integrity only. The environment is not independently authenticated.</li>
+    <li>The target classification is self-declared text in the artifact, not a verified fact. A passing result requires a self-declared local target and a matching pack hash.</li>
     <li>Demo runs and simulated observations are never used in this report.</li>
     <li>This document is not a security certification, compliance attestation or penetration test.</li>
   </ul>

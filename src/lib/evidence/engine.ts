@@ -4,6 +4,7 @@ import type {
   EvidenceMatch,
   EvidenceScenarioRecord,
   EvidenceScenarioStatus,
+  EvidenceTargetClass,
   EvidenceTotals,
   ExecutionEvidence,
   ExecutionStatus,
@@ -34,10 +35,16 @@ export class EvidenceRejectedError extends Error {
 }
 
 export const executionStatusLabels: Record<ExecutionStatus, string> = {
-  passed: 'Executed · passed',
-  failed: 'Executed · failures',
+  passed: 'Parsed assertions passed',
+  failed: 'Parsed assertions failed',
   incomplete: 'Incomplete evidence',
   invalid: 'Invalid evidence',
+};
+
+export const targetClassLabels: Record<EvidenceTargetClass, string> = {
+  'self-declared-local': 'Self-declared local target (not independently verified)',
+  'self-declared-hosted': 'Self-declared hosted target (not accepted for a pass)',
+  unstated: 'Unstated target (cannot pass)',
 };
 
 export const evidenceFormatLabels: Record<ExecutionEvidence['format'], string> = {
@@ -276,28 +283,53 @@ function totalsFor(plan: number | null, assertions: EvidenceAssertion[], missing
   };
 }
 
+export interface PackBinding {
+  projectSelected: boolean;
+  suiteSelected: boolean;
+  packAvailable: boolean;
+  testPackSha256: string | null;
+  declaredPackSha256: string | null;
+}
+
 export interface ClassifyInput {
   parsed: ParsedTap;
   match: MatchOutcome;
+  targetClass: EvidenceTargetClass;
+  binding: PackBinding;
   declaredArtifactMatches: boolean;
-  declaredPackMismatch: boolean;
   errors: string[];
   forceIncomplete?: boolean;
 }
 
 /**
- * Status is deliberately pessimistic. Only a complete, fully matched run with
- * zero failures, skips, unknowns and missing assertions can be `passed`.
+ * Status is deliberately pessimistic:
+ * invalid > incomplete > failed > passed.
+ *
+ * A passing result additionally requires a self-declared local target and a
+ * test-pack binding that names the exact pack currently generated for the
+ * selected project and suite. A target declaration is still only a claim; it
+ * is never treated as proof of the execution environment.
  */
 export function classifyExecution(input: ClassifyInput): ExecutionStatus {
-  const { parsed, match, declaredArtifactMatches, declaredPackMismatch, errors, forceIncomplete } =
-    input;
+  const {
+    parsed,
+    match,
+    targetClass,
+    binding,
+    declaredArtifactMatches,
+    errors,
+    forceIncomplete,
+  } = input;
   if (errors.length > 0 || !declaredArtifactMatches) return 'invalid';
   if (forceIncomplete) return 'incomplete';
+  if (targetClass !== 'self-declared-local') return 'incomplete';
+  if (!binding.projectSelected || !binding.suiteSelected) return 'incomplete';
+  if (!binding.packAvailable || !binding.testPackSha256) return 'incomplete';
+  if (!binding.declaredPackSha256) return 'incomplete';
+  if (binding.declaredPackSha256 !== binding.testPackSha256) return 'incomplete';
   if (parsed.bailOut) return 'incomplete';
   if (parsed.plan === null) return 'incomplete';
   if (parsed.assertions.length < parsed.plan) return 'incomplete';
-  if (declaredPackMismatch) return 'incomplete';
   if (match.unknownIds.length > 0 || match.ambiguousIds.length > 0) return 'incomplete';
   if (match.unlisted > 0 || match.missing > 0) return 'incomplete';
   if (match.duplicateNumbers.length > 0) return 'incomplete';
@@ -308,7 +340,7 @@ export function classifyExecution(input: ClassifyInput): ExecutionStatus {
     return 'failed';
   }
   if (parsed.assertions.length !== parsed.plan) return 'incomplete';
-  return parsed.plan === parsed.assertions.length ? 'passed' : 'incomplete';
+  return 'passed';
 }
 
 export interface IngestInput {
@@ -325,6 +357,7 @@ interface EmbeddedJson {
   rawTap: string | null;
   declaredArtifactSha256: string | null;
   declaredPackSha256: string | null;
+  recordedPackSha256: string | null;
   environment: EvidenceEnvironment | null;
   executedAt: string | null;
   sourceFileName: string | null;
@@ -354,14 +387,19 @@ function readJsonEvidence(text: string): EmbeddedJson {
       ? source.sha256.toLowerCase()
       : null;
   const pack = isRecord(value.pack) ? value.pack : null;
-  const declaredPackSha256 =
+  const recordedPackSha256 =
     pack && typeof pack.sha256 === 'string' && SHA256_RE.test(pack.sha256)
       ? pack.sha256.toLowerCase()
+      : null;
+  const declaredPackSha256 =
+    pack && typeof pack.declaredSha256 === 'string' && SHA256_RE.test(pack.declaredSha256)
+      ? pack.declaredSha256.toLowerCase()
       : null;
   return {
     rawTap,
     declaredArtifactSha256,
     declaredPackSha256,
+    recordedPackSha256,
     environment: environment
       ? {
           supabaseCliVersion:
@@ -419,6 +457,7 @@ export async function ingestEvidence(input: IngestInput): Promise<ExecutionEvide
   let artifactSha256 = await sha256Hex(input.text);
   let parsed: ParsedTap;
   let declaredPackSha256: string | null = null;
+  let recordedPackSha256: string | null = null;
   let declaredArtifactMatches = true;
   let forceIncomplete = false;
   let environmentOverride: EvidenceEnvironment | null = null;
@@ -446,19 +485,17 @@ export async function ingestEvidence(input: IngestInput): Promise<ExecutionEvide
       artifactSha256 = rawHash;
       parsed = parseTap(embedded.rawTap);
     }
-    declaredPackSha256 = embedded.declaredPackSha256;
+    recordedPackSha256 = embedded.recordedPackSha256;
+    declaredPackSha256 =
+      parsed.environment.declaredPackSha256 ?? embedded.declaredPackSha256;
     environmentOverride = embedded.environment;
     executedAtOverride = embedded.executedAt;
   } else {
     parsed = parseTap(input.text);
     declaredPackSha256 = parsed.environment.declaredPackSha256;
-    if (
-      parsed.environment.declaredArtifactSha256 &&
-      parsed.environment.declaredArtifactSha256 !== artifactSha256
-    ) {
-      declaredArtifactMatches = false;
-      errors.push(
-        'The artifact declares a SHA-256 that does not match this file. The artifact may have been modified.',
+    if (parsed.environment.declaredArtifactSha256) {
+      warnings.push(
+        'The artifact declares its own artifact-sha256. A file cannot authenticate its complete contents, so SHA-256 was recomputed from the imported bytes and the declared value was not trusted.',
       );
     }
   }
@@ -475,20 +512,37 @@ export async function ingestEvidence(input: IngestInput): Promise<ExecutionEvide
   const match = matchAssertions(parsed.assertions, input.scenarios);
   warnings.push(...match.warnings);
 
+  const packAvailable = Boolean(input.pack?.sqlFile);
   const testPackSha256 = input.pack?.sqlFile
     ? await sha256Hex(input.pack.sqlFile.contents)
     : null;
-  const declaredPackMismatch = Boolean(
-    declaredPackSha256 && testPackSha256 && declaredPackSha256 !== testPackSha256,
-  );
-  if (declaredPackMismatch) {
+
+  if (!input.project || !input.suite) {
     warnings.push(
-      'The artifact names a different test-pack SHA-256 than the currently generated pack. Matching by scenario id may not reflect the pack that ran.',
+      'No project and suite were selected, so this artifact cannot be bound to a generated pack.',
     );
   }
   if (!testPackSha256) {
     warnings.push(
       'No generated SQL pack is available for comparison, so pack identity cannot be checked.',
+    );
+  }
+  if (!declaredPackSha256) {
+    warnings.push(
+      'The artifact does not declare a test-pack SHA-256. A passing result requires the exact hash of the pack generated for the selected suite.',
+    );
+  } else if (testPackSha256 && declaredPackSha256 !== testPackSha256) {
+    warnings.push(
+      'The artifact names a different test-pack SHA-256 than the currently generated pack. Scenario ids may belong to another pack, so this run cannot pass.',
+    );
+  }
+  if (
+    recordedPackSha256 &&
+    testPackSha256 &&
+    recordedPackSha256 !== testPackSha256
+  ) {
+    warnings.push(
+      'This JSON record was exported for a different generated pack than the one currently selected. Pack identity does not match.',
     );
   }
   if (input.scenarios.length === 0) {
@@ -508,16 +562,28 @@ export async function ingestEvidence(input: IngestInput): Promise<ExecutionEvide
   };
   if (environment.targetClass === 'self-declared-hosted') {
     warnings.push(
-      'The artifact self-declares a hosted target. This workbench only accepts local-stack evidence as verification.',
+      'The artifact self-declares a hosted target. This workbench only accepts a self-declared local disposable stack as a passing target.',
     );
-    forceIncomplete = true;
+  } else if (environment.targetClass === 'unstated') {
+    warnings.push(
+      'The artifact does not declare an execution target. Evidence without a self-declared local target is incomplete.',
+    );
   }
+
+  const binding: PackBinding = {
+    projectSelected: Boolean(input.project),
+    suiteSelected: Boolean(input.suite),
+    packAvailable,
+    testPackSha256,
+    declaredPackSha256,
+  };
 
   const status = classifyExecution({
     parsed,
     match,
+    targetClass: environment.targetClass,
+    binding,
     declaredArtifactMatches,
-    declaredPackMismatch,
     errors,
     forceIncomplete,
   });
@@ -579,7 +645,7 @@ export function buildEvidenceJson(
       format: 'rls-spect-evidence/v1',
       exportedAt,
       disclaimer:
-        'SHA-256 hashes prove file integrity only. They do not prove who ran the tests, where they ran, or that any database is secure.',
+        'SHA-256 hashes prove file integrity only. The execution target and environment are self-declared, not independently authenticated, and hashes do not prove who ran the tests or that any database is secure.',
       source: {
         fileName: evidence.sourceFileName,
         sha256: evidence.artifactSha256,

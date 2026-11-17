@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import type { Project, Scenario, Suite } from './types';
+import type { TestPackResult } from './pgtap';
 import { generateInsights } from './insights';
-import { ingestEvidence, sha256Hex } from './evidence/engine';
+import { buildEvidenceJson, ingestEvidence, sha256Hex } from './evidence/engine';
 import {
   buildVerifiedReportDocument,
   evidenceJsonFileName,
@@ -60,25 +61,47 @@ function scenario(id: string, overrides: Partial<Scenario> = {}): Scenario {
 }
 
 const SCENARIOS = [scenario('scenario-a'), scenario('scenario-b')];
+const PACK_SQL = '-- generated pgTAP pack for report tests';
 
-const FAILING_TAP = [
-  'TAP version 13',
-  '# supabase-cli: 3.1.0',
-  '# postgres: 17.11',
-  '# pgtap: 1.3.3',
-  '1..2',
-  'ok 1 - Scenario scenario-a: own row <script>alert(1)</script>',
-  'not ok 2 - Scenario scenario-b: foreign row',
-  '# have: allowed',
-  '# want: denied',
-].join('\n');
+function pack(): TestPackResult {
+  return {
+    status: 'generated',
+    sqlFile: { name: 'supabase/tests/imported_test.sql', contents: PACK_SQL },
+    readme: { name: 'supabase/tests/README.md', contents: 'readme' },
+    generated: [],
+    excluded: [],
+    assertions: 2,
+    provenance: {
+      projectId: 'proj-imported',
+      projectName: 'Imported commerce',
+      suiteId: 'suite-imported',
+      suiteName: 'Imported suite',
+      inventoryImportedAt: null,
+      files: [],
+      scenarioIds: ['scenario-a', 'scenario-b'],
+    },
+  };
+}
 
 async function failingEvidence() {
+  const packHash = await sha256Hex(PACK_SQL);
   return ingestEvidence({
     fileName: 'run.tap',
-    text: FAILING_TAP,
+    text: [
+      'TAP version 13',
+      '# supabase-cli: 3.1.0',
+      '# postgres: 17.11',
+      '# pgtap: 1.3.3',
+      '# target: local disposable Supabase stack',
+      `# test-pack-sha256: ${packHash}`,
+      '1..2',
+      'ok 1 - Scenario scenario-a: own row <script>alert(1)</script>',
+      'not ok 2 - Scenario scenario-b: foreign row',
+      '# have: allowed',
+      '# want: denied',
+    ].join('\n'),
     now,
-    pack: null,
+    pack: pack(),
     project: project(),
     suite: suite(),
     scenarios: SCENARIOS,
@@ -105,6 +128,9 @@ describe('verified execution report', () => {
     expect(html).toContain(evidence.artifactSha256);
     expect(html).toContain('Hashes prove file integrity only');
     expect(html).toContain('not a security certification');
+    expect(html).toContain('not independently authenticated');
+    expect(html).toContain('Self-declared local target');
+    expect(html).toContain('Recomputed pack SHA-256');
     expect(html).toContain('Suggestion only');
     expect(html).toContain('Analyst');
     expect(html).not.toContain('DEMO · SIMULATED DATA');
@@ -127,13 +153,15 @@ describe('verified execution report', () => {
   });
 
   it('refuses to build a verified report from invalid evidence', async () => {
+    const original = await failingEvidence();
+    const tampered = JSON.parse(buildEvidenceJson(original)) as { rawTap: string };
+    tampered.rawTap = `${tampered.rawTap}\nnot ok 3 - Scenario scenario-a: injected`;
+
     const invalid = await ingestEvidence({
-      fileName: 'run.tap',
-      text: [`# artifact-sha256: ${'0'.repeat(64)}`, '1..1', 'ok 1 - Scenario scenario-a: x'].join(
-        '\n',
-      ),
+      fileName: 'tampered.json',
+      text: JSON.stringify(tampered),
       now,
-      pack: null,
+      pack: pack(),
       project: project(),
       suite: suite(),
       scenarios: SCENARIOS,

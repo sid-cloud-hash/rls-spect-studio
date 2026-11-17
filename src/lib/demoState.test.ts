@@ -170,6 +170,77 @@ describe('persisted state validation and migration', () => {
     expect(migrated?.evidence).toEqual([]);
   });
 
+  it('downgrades stored passes that predate target and pack binding', () => {
+    const assertion = {
+      number: 1,
+      description: 'ok 1 - Scenario scenario-a: x',
+      result: 'pass',
+      directive: null,
+      scenarioId: 'scenario-a',
+      match: 'matched',
+      have: null,
+      want: null,
+    };
+    const record = {
+      scenarioId: 'scenario-a',
+      table: 'orders',
+      operation: 'SELECT',
+      identityId: 'user-a',
+      expected: 'deny',
+      assertionNumber: 1,
+      assertionResult: 'pass',
+      match: 'matched',
+      status: 'passed',
+    };
+    const legacyEvidence = {
+      id: 'EVD-legacy',
+      createdAt,
+      sourceFileName: 'run.tap',
+      format: 'tap',
+      artifactSha256: 'a'.repeat(64),
+      artifactBytes: 10,
+      testPackSha256: 'b'.repeat(64),
+      declaredPackSha256: 'b'.repeat(64),
+      packIdentity: {
+        projectId: 'proj-imported',
+        projectName: 'Imported',
+        suiteId: 'suite-imported',
+        suiteName: 'Imported suite',
+        sqlFileName: 'x.sql',
+      },
+      environment: { targetClass: 'unstated' },
+      executedAt: null,
+      plan: 1,
+      assertions: [assertion],
+      records: [record],
+      totals: { total: 1, passed: 1, failed: 0, skipped: 0, unknown: 0, missing: 0 },
+      status: 'passed',
+      warnings: [],
+      errors: [],
+      rawExcerpt: '',
+      rawTap: null,
+      rawComplete: false,
+    };
+
+    const downgraded = normalizeState({
+      ...createInitialState(),
+      schemaVersion: 3,
+      evidence: [legacyEvidence],
+    });
+    expect(downgraded?.evidence?.[0].status).toBe('incomplete');
+    expect(
+      downgraded?.evidence?.[0].warnings.some((warning) => /Reclassified as incomplete/i.test(warning)),
+    ).toBe(true);
+
+    const bound = {
+      ...legacyEvidence,
+      id: 'EVD-bound',
+      environment: { targetClass: 'self-declared-local' },
+    };
+    const kept = normalizeState({ ...createInitialState(), schemaVersion: 3, evidence: [bound] });
+    expect(kept?.evidence?.[0].status).toBe('passed');
+  });
+
   it('preserves user-created projects and scenarios', () => {
     const base = createInitialState();
     const userProject = {

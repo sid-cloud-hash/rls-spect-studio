@@ -8,6 +8,7 @@ import {
   ingestEvidence,
   matchAssertions,
   sha256Hex,
+  type IngestInput,
 } from './engine';
 import { parseTap } from './tap';
 
@@ -84,18 +85,26 @@ function pack(): TestPackResult {
 
 const SCENARIOS = [scenario('scenario-a'), scenario('scenario-b')];
 
-const PASSING_TAP = [
-  'TAP version 13',
-  '1..2',
-  'ok 1 - Scenario scenario-a: customer reads own order',
-  'ok 2 - Scenario scenario-b: customer cannot read another order',
-].join('\n');
+const LOCAL_TARGET = 'local disposable Supabase stack';
+
+function passingTap(target: string | null, packHash: string | null): string {
+  const lines = ['TAP version 13'];
+  if (target) lines.push(`# target: ${target}`);
+  if (packHash) lines.push(`# test-pack-sha256: ${packHash}`);
+  lines.push(
+    '1..2',
+    'ok 1 - Scenario scenario-a: customer reads own order',
+    'ok 2 - Scenario scenario-b: customer cannot read another order',
+  );
+  return lines.join('\n');
+}
 
 describe('evidence ingestion', () => {
-  it('records a complete matching run as passed', async () => {
+  it('records a complete, bound local run as parsed assertions passed', async () => {
+    const packHash = await sha256Hex(PACK_SQL);
     const evidence = await ingestEvidence({
       fileName: 'run.tap',
-      text: PASSING_TAP,
+      text: passingTap(LOCAL_TARGET, packHash),
       now,
       pack: pack(),
       project: project(),
@@ -106,17 +115,41 @@ describe('evidence ingestion', () => {
     expect(evidence.status).toBe('passed');
     expect(evidence.id).toMatch(/^EVD-20261117100000000-/);
     expect(evidence.format).toBe('tap');
+    expect(evidence.environment.targetClass).toBe('self-declared-local');
     expect(evidence.totals).toMatchObject({ total: 2, passed: 2, failed: 0, missing: 0 });
     expect(evidence.records.map((record) => record.status)).toEqual(['passed', 'passed']);
-    expect(evidence.testPackSha256).toBe(await sha256Hex(PACK_SQL));
+    expect(evidence.testPackSha256).toBe(packHash);
+    expect(evidence.declaredPackSha256).toBe(packHash);
     expect(evidence.packIdentity?.suiteName).toBe('Imported suite');
     expect(evidence.errors).toEqual([]);
   });
 
+  it('never passes passing assertions that declare no execution target', async () => {
+    const packHash = await sha256Hex(PACK_SQL);
+    const evidence = await ingestEvidence({
+      fileName: 'run.tap',
+      text: passingTap(null, packHash),
+      now,
+      pack: pack(),
+      project: project(),
+      suite: suite(),
+      scenarios: SCENARIOS,
+    });
+
+    expect(evidence.environment.targetClass).toBe('unstated');
+    expect(evidence.status).toBe('incomplete');
+    expect(evidence.warnings.some((warning) => /does not declare an execution target/i.test(warning))).toBe(
+      true,
+    );
+  });
+
   it('never turns a failed assertion into a passing run', async () => {
+    const packHash = await sha256Hex(PACK_SQL);
     const evidence = await ingestEvidence({
       fileName: 'run.tap',
       text: [
+        `# target: ${LOCAL_TARGET}`,
+        `# test-pack-sha256: ${packHash}`,
         '1..2',
         'ok 1 - Scenario scenario-a: customer reads own order',
         'not ok 2 - Scenario scenario-b: customer read another order',
@@ -124,7 +157,7 @@ describe('evidence ingestion', () => {
         '# want: false',
       ].join('\n'),
       now,
-      pack: null,
+      pack: pack(),
       project: project(),
       suite: suite(),
       scenarios: SCENARIOS,
@@ -293,34 +326,49 @@ describe('evidence ingestion', () => {
     expect(evidence.status).toBe('incomplete');
   });
 
-  it('rejects a file whose declared artifact hash does not match', async () => {
+  it('recomputes the artifact hash and does not trust a self-declared hash', async () => {
+    const packHash = await sha256Hex(PACK_SQL);
+    const text = [`# artifact-sha256: ${'0'.repeat(64)}`, passingTap(LOCAL_TARGET, packHash)].join(
+      '\n',
+    );
     const evidence = await ingestEvidence({
       fileName: 'run.tap',
-      text: [
-        `# artifact-sha256: ${'0'.repeat(64)}`,
-        '1..1',
-        'ok 1 - Scenario scenario-a: x',
-      ].join('\n'),
+      text,
       now,
-      pack: null,
+      pack: pack(),
       project: project(),
       suite: suite(),
       scenarios: SCENARIOS,
     });
 
-    expect(evidence.status).toBe('invalid');
-    expect(evidence.errors.some((error) => /may have been modified/i.test(error))).toBe(true);
+    expect(evidence.artifactSha256).toBe(await sha256Hex(text));
+    expect(evidence.status).toBe('passed');
+    expect(evidence.warnings.some((warning) => /artifact-sha256/i.test(warning))).toBe(true);
+    expect(evidence.errors).toEqual([]);
   });
 
-  it('treats a declared pack mismatch as incomplete', async () => {
+  it('requires the pack hash to be declared in the artifact', async () => {
     const evidence = await ingestEvidence({
       fileName: 'run.tap',
-      text: [
-        `# test-pack-sha256: ${'b'.repeat(64)}`,
-        '1..2',
-        'ok 1 - Scenario scenario-a: x',
-        'ok 2 - Scenario scenario-b: y',
-      ].join('\n'),
+      text: passingTap(LOCAL_TARGET, null),
+      now,
+      pack: pack(),
+      project: project(),
+      suite: suite(),
+      scenarios: SCENARIOS,
+    });
+
+    expect(evidence.declaredPackSha256).toBeNull();
+    expect(evidence.status).toBe('incomplete');
+    expect(evidence.warnings.some((warning) => /does not declare a test-pack/i.test(warning))).toBe(
+      true,
+    );
+  });
+
+  it('treats a mismatched test-pack hash as incomplete', async () => {
+    const evidence = await ingestEvidence({
+      fileName: 'run.tap',
+      text: passingTap(LOCAL_TARGET, 'b'.repeat(64)),
       now,
       pack: pack(),
       project: project(),
@@ -329,20 +377,18 @@ describe('evidence ingestion', () => {
     });
 
     expect(evidence.declaredPackSha256).toBe('b'.repeat(64));
+    expect(evidence.testPackSha256).toBe(await sha256Hex(PACK_SQL));
     expect(evidence.status).toBe('incomplete');
+    expect(evidence.warnings.some((warning) => /different test-pack/i.test(warning))).toBe(true);
   });
 
-  it('does not certify a self-declared hosted target', async () => {
+  it('does not certify a self-declared hosted target even with a matching pack', async () => {
+    const packHash = await sha256Hex(PACK_SQL);
     const evidence = await ingestEvidence({
       fileName: 'run.tap',
-      text: [
-        '# target: db.abcdefghijkl.supabase.co',
-        '1..2',
-        'ok 1 - Scenario scenario-a: x',
-        'ok 2 - Scenario scenario-b: y',
-      ].join('\n'),
+      text: passingTap('db.abcdefghijkl.supabase.co', packHash),
       now,
-      pack: null,
+      pack: pack(),
       project: project(),
       suite: suite(),
       scenarios: SCENARIOS,
@@ -350,6 +396,60 @@ describe('evidence ingestion', () => {
 
     expect(evidence.environment.targetClass).toBe('self-declared-hosted');
     expect(evidence.status).toBe('incomplete');
+    expect(evidence.warnings.some((warning) => /hosted target/i.test(warning))).toBe(true);
+  });
+
+  it('requires a selected project and suite before evidence can pass', async () => {
+    const packHash = await sha256Hex(PACK_SQL);
+    const text = passingTap(LOCAL_TARGET, packHash);
+
+    const noProject = await ingestEvidence({
+      fileName: 'run.tap',
+      text,
+      now,
+      pack: pack(),
+      project: null,
+      suite: suite(),
+      scenarios: SCENARIOS,
+    });
+    expect(noProject.status).toBe('incomplete');
+    expect(noProject.warnings.some((warning) => /cannot be bound/i.test(warning))).toBe(true);
+
+    const noSuite = await ingestEvidence({
+      fileName: 'run.tap',
+      text,
+      now,
+      pack: pack(),
+      project: project(),
+      suite: null,
+      scenarios: SCENARIOS,
+    });
+    expect(noSuite.status).toBe('incomplete');
+  });
+
+  it('never reports a passing result without target, binding and matching hash', async () => {
+    const packHash = await sha256Hex(PACK_SQL);
+    const base = {
+      fileName: 'run.tap',
+      now,
+      project: project(),
+      suite: suite(),
+      scenarios: SCENARIOS,
+    };
+    const cases: IngestInput[] = [
+      { ...base, pack: pack(), text: passingTap(null, packHash) },
+      { ...base, pack: pack(), text: passingTap('db.abcdefghijkl.supabase.co', packHash) },
+      { ...base, pack: pack(), text: passingTap(LOCAL_TARGET, null) },
+      { ...base, pack: pack(), text: passingTap(LOCAL_TARGET, 'c'.repeat(64)) },
+      { ...base, pack: null, text: passingTap(LOCAL_TARGET, packHash) },
+      { ...base, pack: pack(), project: null, text: passingTap(LOCAL_TARGET, packHash) },
+      { ...base, pack: pack(), suite: null, text: passingTap(LOCAL_TARGET, packHash) },
+    ];
+
+    for (const input of cases) {
+      const evidence = await ingestEvidence(input);
+      expect(evidence.status).not.toBe('passed');
+    }
   });
 
   it('rejects unsupported, empty, binary and oversized artifacts', async () => {
@@ -400,9 +500,10 @@ describe('evidence ingestion', () => {
   });
 
   it('round-trips evidence JSON and catches a tampered embedded artifact', async () => {
+    const packHash = await sha256Hex(PACK_SQL);
     const original = await ingestEvidence({
       fileName: 'run.tap',
-      text: PASSING_TAP,
+      text: passingTap(LOCAL_TARGET, packHash),
       now,
       pack: pack(),
       project: project(),
@@ -443,11 +544,12 @@ describe('evidence ingestion', () => {
   });
 
   it('treats JSON without embedded raw TAP as incomplete', async () => {
+    const packHash = await sha256Hex(PACK_SQL);
     const original = await ingestEvidence({
       fileName: 'run.tap',
-      text: PASSING_TAP,
+      text: passingTap(LOCAL_TARGET, packHash),
       now,
-      pack: null,
+      pack: pack(),
       project: project(),
       suite: suite(),
       scenarios: SCENARIOS,
@@ -459,7 +561,7 @@ describe('evidence ingestion', () => {
       fileName: 'no-raw.json',
       text: JSON.stringify(json),
       now,
-      pack: null,
+      pack: pack(),
       project: project(),
       suite: suite(),
       scenarios: SCENARIOS,
@@ -467,6 +569,60 @@ describe('evidence ingestion', () => {
 
     expect(evidence.status).toBe('incomplete');
     expect(evidence.warnings.some((warning) => /cannot be re-verified/i.test(warning))).toBe(true);
+  });
+
+  it('does not treat a recorded JSON pack hash as a declaration by the artifact', async () => {
+    const original = await ingestEvidence({
+      fileName: 'run.tap',
+      text: passingTap(LOCAL_TARGET, null),
+      now,
+      pack: pack(),
+      project: project(),
+      suite: suite(),
+      scenarios: SCENARIOS,
+    });
+    expect(original.status).toBe('incomplete');
+
+    const reimported = await ingestEvidence({
+      fileName: 'recorded-only.json',
+      text: buildEvidenceJson(original),
+      now,
+      pack: pack(),
+      project: project(),
+      suite: suite(),
+      scenarios: SCENARIOS,
+    });
+
+    expect(reimported.status).toBe('incomplete');
+    expect(
+      reimported.warnings.some((warning) => /does not declare a test-pack/i.test(warning)),
+    ).toBe(true);
+  });
+
+  it('still imports older JSON exports that lack pack and environment blocks', async () => {
+    const rawTap = passingTap(LOCAL_TARGET, null);
+    const rawHash = await sha256Hex(rawTap);
+    const legacy = {
+      format: 'rls-spect-evidence/v1',
+      source: { fileName: 'old-run.tap', sha256: rawHash },
+      rawTap,
+    };
+
+    const evidence = await ingestEvidence({
+      fileName: 'legacy.json',
+      text: JSON.stringify(legacy),
+      now,
+      pack: null,
+      project: null,
+      suite: null,
+      scenarios: SCENARIOS,
+    });
+
+    expect(evidence.format).toBe('json');
+    expect(evidence.artifactSha256).toBe(rawHash);
+    expect(evidence.errors).toEqual([]);
+    expect(evidence.environment.targetClass).toBe('self-declared-local');
+    expect(evidence.status).toBe('incomplete');
   });
 
   it('rejects JSON that is not an RLSpect evidence export', async () => {

@@ -678,6 +678,34 @@ table.data tr.row--fail td {
   font-size: 0.62rem;
 }
 
+.evidence-binding {
+  display: grid;
+  gap: 10px;
+  padding: 12px 14px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
+  background: var(--surface);
+}
+
+.evidence-binding__head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+}
+
+.evidence-meta-lines {
+  margin: 0;
+  padding: 10px 12px;
+  overflow-x: auto;
+  border: 1px solid var(--line);
+  border-radius: 2px;
+  background: var(--surface-2, rgba(0, 0, 0, 0.18));
+  color: var(--text-2);
+  font: 0.72rem/1.6 Consolas, "SFMono-Regular", monospace;
+  white-space: pre;
+}
+
 @media (max-width: 1080px) {
   .evidence-layout,
   .evidence-detail-grid,

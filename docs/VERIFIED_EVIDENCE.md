@@ -3,24 +3,47 @@
 Status: local parsing and reporting only. RLSpect Studio imports execution output as
 text; it never runs the pack, connects to a database, or uploads the artifact.
 
-This document describes the evidence pipeline added in Phase 6: how pgTAP / pg_prove output
-and RLSpect JSON exports are parsed, matched to authored scenarios, classified, stored,
-re-verified and reported. It is written to be read before trusting a "passed" badge.
+This document describes the evidence pipeline added in Phase 6 and hardened in Phase 6.1:
+how pgTAP / pg_prove output and RLSpect JSON exports are parsed, matched to authored
+scenarios, bound to a generated pack, classified, stored, re-verified and reported. It is
+written to be read before trusting a "passed" badge.
 
 ## What "verified" means here
 
 A record is **executed** only after a real artifact is imported and parsed. A generated
-pgTAP pack remains labelled **unexecuted** until then. Importing an artifact proves three
-things and no more:
+pgTAP pack remains labelled **unexecuted** until then. Importing an artifact gives four
+separate, deliberately modest claims:
 
-1. A file with this exact content was selected in this browser (SHA-256 of the bytes).
-2. Its assertions were parsed by fixed rules, not guessed.
-3. Those assertions matched authored scenario ids in the selected suite.
+| Claim | What supports it | What it does not prove |
+| --- | --- | --- |
+| File integrity | SHA-256 recomputed from the exact imported bytes | Who produced the file, or that it was not altered before import |
+| Parsed test correctness | Fixed TAP rules and strict scenario-id matching | That the database actually behaved that way |
+| Self-declared execution target | The artifact's own `# target:` line | That execution really happened on a local disposable stack |
+| Parsed assertions passed | A complete, fully matched plan, a self-declared local target and an exact pack-hash match | Security of the database, untested tables or policies, or environment honesty |
 
-It does **not** prove who ran the tests, on which machine, against which database, or that
-the environment was honest. A hash proves file integrity after import, not authenticity of
-the execution environment. Nothing in this document should be read as cryptographic proof
-of execution.
+The UI uses the phrase **"Parsed assertions passed"**, not "verified secure" or
+"certified". The target is shown as **self-declared local** with the explicit note
+"Environment not independently authenticated". A hash proves file integrity after import,
+not authenticity of the execution environment. Nothing in this document should be read as
+cryptographic proof of execution.
+
+### The passed gate
+
+A record can reach `passed` only when **all** of these hold:
+
+1. the artifact self-declares a local / disposable target (`# target:` header);
+2. an imported project and its suite are selected at import time;
+3. a pgTAP pack can be generated for that suite right now;
+4. the artifact declares the SHA-256 of that pack (`# test-pack-sha256:`), and it equals the
+   hash this browser computes from the generated SQL;
+5. the run is complete: plan present, assertion count equals the plan, no bails, skips,
+   TODO unknowns, missing, unknown-id, ambiguous or unlisted assertions, and no duplicate
+   assertion numbers.
+
+Any missing or mismatched condition degrades the record to `incomplete`; assertions are
+still parsed and shown, but the record is never presented as a pass. An artifact whose
+target is **unstated** or **self-declared hosted** can never pass, even with a matching
+pack hash.
 
 ## Supported formats
 
@@ -54,6 +77,11 @@ assertion.
   (`executed`, `timestamp`), `target`, `test-pack-sha256` (`pack-sha256`),
   `artifact-sha256`. Hashes must be 64 hex characters or the header is ignored with a
   warning.
+- **Artifact hashes are never accepted as authentication.** The artifact SHA-256 is always
+  recomputed from the imported bytes. A `# artifact-sha256:` header inside the file is
+  recorded only as a declared value; a file cannot authenticate its own complete contents,
+  so the declared value never replaces the recomputed hash. If present, a warning states
+  that it was ignored for verification.
 - **Summary lines** — `Files=…, Tests=…`, `Result: pass|fail`, `All tests successful`,
   `<file> .. ok|dubious`, `Failed X/Y subtests` are recognised for pg_prove output.
 - **Ignored lines** — TAP version lines, timing, psql notices, DDL/DML echoes and similar
@@ -87,21 +115,34 @@ manual review. Every parsed assertion stays visible even when it cannot be attri
 ## Record status definitions
 
 Classification (`classifyExecution` in `src/lib/evidence/engine.ts`) is pessimistic: the
-first matching rule wins.
+first matching rule wins, and the pack-binding checks run before any result can be called a
+pass.
 
-1. **invalid** — parse errors, tampered artifact hash, non-RLSpect JSON, more than 2,000
-   assertions, or no recognisable execution output. Invalid records are excluded from
-   verified reporting entirely.
-2. **incomplete** — a bail out, missing plan, fewer assertions than the plan declares, a
-   declared pack-hash mismatch, unknown/ambiguous/unlisted ids, missing scenarios,
-   duplicate assertion numbers, any skip or TODO unknown, summary-only output, JSON
-   without `rawTap`, a self-declared hosted target, or no authored scenarios to match.
-3. **failed** — at least one assertion result is `fail`. A single failure can never be
-   presented as a pass, even when every other assertion agrees.
-4. **passed** — a complete run whose plan is non-null, whose assertion count equals the
-   plan, with zero failures, skips, unknowns, missing or unmatched assertions, no duplicate
-   numbers, a matching declared pack hash (when declared) and a matching artifact hash
-   (when declared). A pass still only covers the assertions in this artifact.
+1. **invalid** — parse errors, a tampered embedded artifact (RLSpect JSON re-hash mismatch),
+   non-RLSpect JSON, more than 2,000 assertions, or no recognisable execution output.
+   Invalid records are excluded from verified reporting entirely.
+2. **incomplete** — any of the following is sufficient:
+   - no selected project or suite, no generated pack, no declared pack hash, or a declared
+     pack hash that differs from the recomputed pack hash;
+   - no self-declared local target (unstated or hosted);
+   - a bail out, missing plan, fewer assertions than the plan declares, no authored
+     scenarios to match;
+   - unknown-id, ambiguous or unlisted assertions, missing scenarios, duplicate assertion
+     numbers, any skip or TODO unknown;
+   - summary-only output, or JSON without `rawTap` that cannot be re-verified.
+3. **failed** — the binding and target gates pass, but at least one assertion result is
+   `fail`. A single failure can never be presented as a pass, even when every other
+   assertion agrees.
+4. **passed** — a bound, complete run: self-declared local target, selected project and
+   suite, generated pack, declared pack hash equal to the recomputed hash, plan present and
+   equal to the assertion count, zero failures, skips, unknowns, missing, unknown-id,
+   ambiguous or unlisted assertions, and no duplicate assertion numbers. A pass still only
+   covers the assertions in this artifact.
+
+Older stored records are re-classified when state loads. A stored `passed` record that
+lacks a self-declared local target, a pack identity or a matching pack hash becomes
+`incomplete` with a "Reclassified as incomplete on load" warning. The scenario evidence is
+not rewritten.
 
 Totals report `total` (plan when present), `passed`, `failed`, `skipped`, `unknown` and
 `missing`. `unknown` counts assertions whose result could not be decided (a TODO
@@ -113,8 +154,9 @@ directive). Scenario records that could not be attributed are counted separately
 Every imported record stores:
 
 - a unique execution id `EVD-<UTC timestamp>-<first 6 hex of artifact hash>`;
-- the source file name, detected format, byte size and SHA-256 of the imported text;
-- the SHA-256 of the generated pack's SQL when a pack could be generated, plus any
+- the source file name, detected format, byte size and the SHA-256 recomputed from the
+  exact imported text;
+- the SHA-256 of the generated pack's SQL when a pack can be generated, plus any
   `test-pack-sha256` header the artifact declared;
 - the pack identity (project id/name, suite id/name, generated SQL file name) when the
   import was made against a project and suite;
@@ -126,18 +168,36 @@ Every imported record stores:
 
 Target classification is derived only from the artifact's own `target` header:
 `self-declared-local` (local/127.0.0.1/localhost/disposable), `self-declared-hosted`
-(hosted/remote/production/prod/supabase.co/supabase.in) or `unstated`. A hosted
-self-declaration can reach at most `incomplete` — this workbench accepts only local-stack
-evidence as verification, and every environment value is labelled self-reported.
+(hosted/remote/production/prod/supabase.co/supabase.in) or `unstated`. Only a
+self-declared local target can reach `passed`; an unstated or hosted target is
+`incomplete`. The declaration is never described as independently verified.
+
+### Artifact hash handling
+
+The artifact SHA-256 is calculated directly from the imported bytes, before any parsing
+result is stored. Earlier builds suggested inserting a file's own hash into its TAP
+contents; that guidance has been removed. A file cannot contain a trustworthy hash of
+itself, and a user-provided hash is not authentication. If an older artifact still carries
+`# artifact-sha256:`, the header is shown only as a declared value and a warning explains
+that it was not trusted.
+
+### Pack binding
+
+A record is bound only when the import had a selected project and suite, a pack could be
+generated, and the artifact both declares `# test-pack-sha256:` and matches the hash
+computed from the currently generated pack SQL. Assertions from a different suite never
+borrow this binding: unknown scenario ids stay unmatched and force `incomplete`.
 
 ### Hash re-verification
 
 The detail page recomputes the current pack's SHA-256 and compares it with the recorded
 pack hash. Match and mismatch are shown explicitly, together with the standing note that a
 hash proves file integrity after import, not who ran the file or where. Exporting a record
-writes `rls-spect-evidence/v1` JSON containing `source.sha256`, the pack hash, the parsed
-assertions and `rawTap`; re-importing it re-hashes and re-parses the raw text and reports a
-mismatch as `invalid`.
+writes `rls-spect-evidence/v1` JSON containing `source.sha256`, `pack.sha256` (recomputed),
+`pack.declaredSha256` (what the artifact declared), the parsed assertions and `rawTap`;
+re-importing it re-hashes and re-parses the raw text and reports a mismatch as `invalid`.
+Older exports that contain only `format`, `source` and `rawTap` still import: they are
+treated as `incomplete` because they lack target and pack binding.
 
 ## Security and privacy boundaries
 
@@ -191,17 +251,22 @@ report to a verified report.
 
 ## Manual verification workflow
 
-1. Generate the pack at `/app/test-pack` and run it yourself in a disposable local Supabase
-   stack, for example
+1. Open `/app/evidence`, select the imported project and suite, and use **Copy local evidence
+   metadata**. This copies two lines: `# target: local disposable Supabase stack` and
+   `# test-pack-sha256: <hash of the currently generated pack>`. The hash changes if the
+   checks, identities or generator change; copy it again after any edit.
+2. Run the generated pack yourself in a disposable local Supabase stack, for example
    `supabase test db --debug > run.tap` (or the generated SQL directly with `psql`).
-2. Return to `/app/evidence`, select the imported project and suite, and import the output
-   file. Nothing leaves the browser.
-3. Read the banner and status before anything else. `passed` requires a complete, fully
-   matched plan; `failed`, `incomplete` and `invalid` are all shown with their reasons.
+   Prepend the copied lines to that output. Do not insert an artifact hash into the file;
+   the studio calculates it from the imported bytes. Import the file here — nothing leaves
+   the browser.
+3. Read the banner and status before anything else. `passed` requires a self-declared local
+   target, a matching pack hash and a complete, fully matched plan; `failed`, `incomplete`
+   and `invalid` are all shown with their reasons.
 4. Review the scenario evidence table: every authored scenario must show `matched` plus a
    `passed` status for a pass to mean anything.
-5. Check the execution identity panel: artifact hash, size, plan, pack hash and declared
-   hashes. "Declared" means the artifact said so; it is not independent proof.
+5. Check the execution identity panel: recomputed artifact hash, size, plan, pack hash and
+   declared hashes. "Declared" means the artifact said so; it is not independent proof.
 6. Treat the environment values as self-reported. Confirm them against your own capture
    notes if they matter.
 7. For failures, read the have/want diagnostics and the deterministic observation; fix the
@@ -216,20 +281,27 @@ The evidence tests live next to the code:
 - `src/lib/evidence/tap.test.ts` — parsing of complete TAP, directives, bail out,
   summary-only, garbage, conflicting plans, malformed hashes and hosted hints.
 - `src/lib/evidence/engine.test.ts` — passed/failed/missing/duplicate/unknown/unlisted
-  runs, incomplete plans, skips, duplicate numbers, declared-hash tampering, hosted target,
-  rejected inputs, the assertion cap, JSON round-trip and tampered JSON.
+  runs, incomplete plans, skips and duplicate numbers; passing assertions with no target,
+  a self-declared local target, a hosted target, a missing or mismatched pack hash, and no
+  selected project or suite; artifact hash recomputation instead of a self-declared hash;
+  JSON export/re-import round-trips, tampered JSON and older JSON exports; rejected inputs
+  and the assertion cap.
+- `src/lib/demoState.test.ts` — validation and migration, interrupted-run recovery, and
+  reclassification of stored passes that predate target and pack binding.
 - `src/lib/insights.test.ts` — failure direction, missing/unknown/grouping insights and
   evidence immutability.
-- `src/lib/verifiedReport.test.ts` — report contents, HTML escaping, invalid-evidence
-  rejection and file names.
+- `src/lib/verifiedReport.test.ts` — report contents, escaping, invalid-evidence rejection,
+  pack/target language and file names.
 - `src/app.smoke.test.tsx` — route rendering for the evidence list, a missing record and
   the verified report tab.
 
 ## Limits, restated
 
 - A hash is not proof of execution, authorship or environment honesty.
+- The target is a declaration by the artifact's author, not an authenticated fact.
 - One pack is not a database certification. Untested tables and policies remain untested.
 - Static pack-generation eligibility rules (see [PGTAP_EXPORT.md](PGTAP_EXPORT.md)) can
-  exclude scenarios; excluded scenarios are not evidence of any kind.
+  exclude scenarios; excluded scenarios are not evidence of any kind. Anonymous checks are
+  excluded because anon grants are not visible in the static import.
 - Parsing supports the documented TAP subset. Unrecognised lines are reported, never
   interpreted, and an unparsable file is `invalid`, not `passed`.
