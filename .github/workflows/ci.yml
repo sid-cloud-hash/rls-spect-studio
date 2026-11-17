@@ -59,8 +59,12 @@ jobs:
       - name: Install from lockfile
         run: npm ci
 
-      - name: Run full and production-only npm audit
+      - name: Test audit report validation
+        run: npm run test:audit-summary
+
+      - name: Run and validate npm audits
         run: |
+          set -o pipefail
           mkdir -p audit-output
           set +e
           npm audit --json > audit-output/audit-full.json
@@ -70,36 +74,17 @@ jobs:
           set -e
           printf 'full_audit_exit=%s\nproduction_audit_exit=%s\n' \
             "$full_status" "$production_status" | tee audit-output/exits.txt
-          # npm audit exits 1 when findings exist: that is reported, not a
-          # command failure. Any other non-zero exit or a missing report is.
-          failures=0
-          for entry in "full:${full_status}:audit-full.json" \
-            "production:${production_status}:audit-production.json"; do
-            name=${entry%%:*}
-            rest=${entry#*:}
-            code=${rest%%:*}
-            file=${rest#*:}
-            if [ "$code" -ne 0 ] && [ "$code" -ne 1 ]; then
-              echo "::error::npm audit ($name) failed with exit $code"
-              failures=1
-            fi
-            if [ ! -s "audit-output/$file" ]; then
-              echo "::error::npm audit ($name) produced no JSON report"
-              failures=1
-            fi
-          done
-          exit $failures
-
-      - name: Summarize audit findings
-        if: always()
-        run: |
-          set -o pipefail
+          # Exit status 1 means findings, which are report-only. The summary
+          # script validates each report against its exit status and fails on
+          # unreadable, malformed or internally contradictory reports, so an
+          # unknown outcome can never be presented as a clean scan.
+          status=0
           node scripts/dependency-audit-summary.mjs \
-            audit-output/audit-full.json \
-            audit-output/audit-production.json | tee audit-output/summary.txt
-          if [ -f audit-output/summary.txt ]; then
-            cat audit-output/summary.txt >> "$GITHUB_STEP_SUMMARY"
-          fi
+            audit-output/audit-full.json "$full_status" \
+            audit-output/audit-production.json "$production_status" \
+            | tee audit-output/summary.txt || status=$?
+          cat audit-output/summary.txt >> "$GITHUB_STEP_SUMMARY"
+          exit $status
 
       - name: Upload dependency audit reports
         if: always()
