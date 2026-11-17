@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { parseTap, targetClassFromText } from './tap';
+import { parseTap, tapCompletenessProblem, targetClassFromText } from './tap';
 
 const HASH = 'a'.repeat(64);
 
@@ -203,5 +203,32 @@ describe('TAP fail-closed integrity', () => {
   it('records bail out as a typed integrity issue', () => {
     const parsed = parseTap('1..1\nBail out! fixture setup failed');
     expect(parsed.integrity.map((issue) => issue.code)).toContain('bail-out');
+  });
+});
+
+describe('TAP plan completeness', () => {
+  it('accepts a positive plan whose assertions are numbered 1..plan', () => {
+    const parsed = parseTap('1..2\nok 1 - a: x\nok 2 - b: y');
+    expect(tapCompletenessProblem(parsed)).toBeNull();
+  });
+
+  it('rejects a missing or non-positive plan', () => {
+    expect(tapCompletenessProblem(parseTap('ok 1 - a: x'))).toMatch(/missing/i);
+    expect(tapCompletenessProblem(parseTap('1..0'))).toMatch(/positive integer/i);
+  });
+
+  it('rejects assertion counts that do not equal the plan', () => {
+    expect(tapCompletenessProblem(parseTap('1..3\nok 1 - a: x\nok 2 - b: y'))).toMatch(
+      /2 assertions but the TAP plan declares 3/i,
+    );
+    expect(tapCompletenessProblem(parseTap('1..1\nok 1 - a: x\nok 2 - b: y'))).toMatch(
+      /2 assertions but the TAP plan declares 1/i,
+    );
+  });
+
+  it('rejects numbering that is not the complete ordered sequence', () => {
+    const parsed = parseTap('1..2\nok 1 - a: x\nok 2 - b: y');
+    parsed.assertions[1].number = 3;
+    expect(tapCompletenessProblem(parsed)).toMatch(/complete ordered sequence/i);
   });
 });

@@ -38,7 +38,7 @@ function passedEvidence(overrides: Partial<ExecutionEvidence> = {}): ExecutionEv
     testPackSha256: PACK_HASH,
     declaredPackSha256: PACK_HASH,
     packIdentity: {
-      projectId: 'proj-imported',
+      projectId: 'proj-commerce',
       projectName: 'Imported',
       suiteId: 'suite-imported',
       suiteName: 'Imported suite',
@@ -136,6 +136,18 @@ function stateWithEvidence(
   };
 }
 
+function twoScenarios(): Scenario[] {
+  return [
+    importedScenario(),
+    importedScenario({
+      id: 'scenario-b',
+      operation: 'UPDATE',
+      identityId: 'user-b',
+      expected: 'allow',
+    }),
+  ];
+}
+
 const TWO_SCENARIO_RAW_TAP = [
   'TAP version 13',
   '# target: local disposable stack',
@@ -147,7 +159,11 @@ const TWO_SCENARIO_RAW_TAP = [
 
 function twoScenarioEvidence(): ExecutionEvidence {
   const [first, second] = parseTap(TWO_SCENARIO_RAW_TAP).assertions;
-  const record = (scenarioId: string, assertionNumber: number) => ({
+  const record = (
+    scenarioId: string,
+    assertionNumber: number,
+    overrides: Partial<ExecutionEvidence['records'][number]> = {},
+  ) => ({
     scenarioId,
     table: 'orders',
     operation: 'SELECT' as const,
@@ -157,6 +173,7 @@ function twoScenarioEvidence(): ExecutionEvidence {
     assertionResult: 'pass' as const,
     match: 'matched' as const,
     status: 'passed' as const,
+    ...overrides,
   });
   return {
     ...passedEvidence(),
@@ -165,7 +182,10 @@ function twoScenarioEvidence(): ExecutionEvidence {
       { ...first, scenarioId: 'scenario-a', match: 'matched' },
       { ...second, scenarioId: 'scenario-b', match: 'matched' },
     ],
-    records: [record('scenario-a', 1), record('scenario-b', 2)],
+    records: [
+      record('scenario-a', 1),
+      record('scenario-b', 2, { operation: 'UPDATE', identityId: 'user-b', expected: 'allow' }),
+    ],
     totals: { total: 2, passed: 2, failed: 0, skipped: 0, unknown: 0, missing: 0 },
     rawExcerpt: TWO_SCENARIO_RAW_TAP,
     rawTap: TWO_SCENARIO_RAW_TAP,
@@ -383,6 +403,109 @@ describe('persisted state validation and migration', () => {
     const record = passedEvidence();
     const normalized = normalizeState(stateWithEvidence([record]));
     expect(normalized?.evidence?.[0].status).toBe('passed');
+  });
+
+  it('keeps a valid two-assertion, two-scenario stored pass', () => {
+    const normalized = normalizeState(
+      stateWithEvidence([twoScenarioEvidence()], twoScenarios()),
+    );
+    expect(normalized?.evidence?.[0].status).toBe('passed');
+  });
+
+  it('downgrades a stored pass whose TAP plan exceeds the captured assertions', () => {
+    const base = twoScenarioEvidence();
+    const alteredRaw = TWO_SCENARIO_RAW_TAP.replace('1..2', '1..3');
+    const altered = {
+      ...base,
+      plan: 3,
+      rawTap: alteredRaw,
+      rawExcerpt: alteredRaw,
+      totals: { total: 3, passed: 2, failed: 0, skipped: 0, unknown: 0, missing: 0 },
+    };
+
+    const normalized = normalizeState(stateWithEvidence([altered], twoScenarios()));
+    expect(normalized?.evidence?.[0].status).toBe('incomplete');
+    expect(
+      normalized?.evidence?.[0].warnings.some((warning) =>
+        /assertions? but the TAP plan|complete run/i.test(warning),
+      ),
+    ).toBe(true);
+  });
+
+  it('downgrades a stored pass whose assertion count exceeds the TAP plan', () => {
+    const base = twoScenarioEvidence();
+    const alteredRaw = TWO_SCENARIO_RAW_TAP.replace('1..2', '1..1');
+    const altered = {
+      ...base,
+      plan: 1,
+      rawTap: alteredRaw,
+      rawExcerpt: alteredRaw,
+      totals: { total: 1, passed: 2, failed: 0, skipped: 0, unknown: 0, missing: 0 },
+    };
+
+    const normalized = normalizeState(stateWithEvidence([altered], twoScenarios()));
+    expect(normalized?.evidence?.[0].status).toBe('incomplete');
+  });
+
+  it('downgrades a stored pass whose TAP plan is not positive', () => {
+    const base = passedEvidence();
+    const alteredRaw = VALID_RAW_TAP.replace('1..1', '1..0').replace(
+      'ok 1 - Scenario scenario-a: x',
+      '',
+    );
+    const altered = {
+      ...base,
+      plan: 0,
+      assertions: [],
+      rawTap: alteredRaw,
+      rawExcerpt: alteredRaw,
+      totals: { total: 0, passed: 0, failed: 0, skipped: 0, unknown: 0, missing: 1 },
+    };
+
+    const normalized = normalizeState(stateWithEvidence([altered]));
+    expect(normalized?.evidence?.[0].status).toBe('incomplete');
+    expect(
+      normalized?.evidence?.[0].warnings.some((warning) => /positive integer/i.test(warning)),
+    ).toBe(true);
+  });
+
+  it('downgrades a stored pass whose recorded project does not match the suite', () => {
+    const base = twoScenarioEvidence();
+    const moved = base.packIdentity
+      ? { ...base, packIdentity: { ...base.packIdentity, projectId: 'proj-other' } }
+      : base;
+
+    const normalized = normalizeState(stateWithEvidence([moved], twoScenarios()));
+    expect(normalized?.evidence?.[0].status).toBe('incomplete');
+    expect(
+      normalized?.evidence?.[0].warnings.some((warning) => /suite and project/i.test(warning)),
+    ).toBe(true);
+  });
+
+  it('downgrades a stored pass whose suite no longer exists', () => {
+    const base = createInitialState();
+    const normalized = normalizeState({
+      ...base,
+      schemaVersion: 3,
+      evidence: [twoScenarioEvidence()],
+    });
+    expect(normalized?.evidence?.[0].status).toBe('incomplete');
+  });
+
+  it('downgrades a stored pass when a scenario belongs to another project', () => {
+    const two = [
+      importedScenario(),
+      importedScenario({
+        id: 'scenario-b',
+        projectId: 'proj-other',
+        operation: 'UPDATE',
+        identityId: 'user-b',
+        expected: 'allow',
+      }),
+    ];
+
+    const normalized = normalizeState(stateWithEvidence([twoScenarioEvidence()], two));
+    expect(normalized?.evidence?.[0].status).toBe('incomplete');
   });
 
   it('downgrades a stored pass whose derived fields disagree with the raw TAP', () => {

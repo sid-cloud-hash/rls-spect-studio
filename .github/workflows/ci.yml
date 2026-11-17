@@ -41,3 +41,70 @@ jobs:
 
       - name: Build
         run: npm run build
+
+  audit:
+    name: Dependency audit (report only)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+
+      - name: Install from lockfile
+        run: npm ci
+
+      - name: Run full and production-only npm audit
+        run: |
+          mkdir -p audit-output
+          set +e
+          npm audit --json > audit-output/audit-full.json
+          full_status=$?
+          npm audit --omit=dev --json > audit-output/audit-production.json
+          production_status=$?
+          set -e
+          printf 'full_audit_exit=%s\nproduction_audit_exit=%s\n' \
+            "$full_status" "$production_status" | tee audit-output/exits.txt
+          # npm audit exits 1 when findings exist: that is reported, not a
+          # command failure. Any other non-zero exit or a missing report is.
+          failures=0
+          for entry in "full:${full_status}:audit-full.json" \
+            "production:${production_status}:audit-production.json"; do
+            name=${entry%%:*}
+            rest=${entry#*:}
+            code=${rest%%:*}
+            file=${rest#*:}
+            if [ "$code" -ne 0 ] && [ "$code" -ne 1 ]; then
+              echo "::error::npm audit ($name) failed with exit $code"
+              failures=1
+            fi
+            if [ ! -s "audit-output/$file" ]; then
+              echo "::error::npm audit ($name) produced no JSON report"
+              failures=1
+            fi
+          done
+          exit $failures
+
+      - name: Summarize audit findings
+        if: always()
+        run: |
+          set -o pipefail
+          node scripts/dependency-audit-summary.mjs \
+            audit-output/audit-full.json \
+            audit-output/audit-production.json | tee audit-output/summary.txt
+          if [ -f audit-output/summary.txt ]; then
+            cat audit-output/summary.txt >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+      - name: Upload dependency audit reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: dependency-audit
+          path: audit-output/
+          if-no-files-found: warn

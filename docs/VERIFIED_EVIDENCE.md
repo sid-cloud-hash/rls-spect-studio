@@ -182,27 +182,36 @@ pass.
    `fail`. A single failure can never be presented as a pass, even when every other
    assertion agrees.
 4. **passed** — a bound, complete run: self-declared local target, selected project and
-   suite, generated pack, declared pack hash equal to the recomputed hash, plan present and
-   equal to the assertion count, every assertion explicitly numbered and passing, zero
-   failures, skips, unknowns, missing, unknown-id, ambiguous or unlisted assertions, no
-   duplicate assertion numbers, no typed integrity issue, and — for JSON — a complete
-   recorded pack identity whose hash matches. A pass still only covers the assertions in this
-   artifact.
+   suite, generated pack, declared pack hash equal to the recomputed hash, a positive plan
+   exactly equal to the assertion count, assertions numbered 1..plan in order without gaps,
+   every assertion passing, zero failures, skips, unknowns, missing, unknown-id, ambiguous
+   or unlisted assertions, no duplicate assertion numbers, no typed integrity issue, and —
+   for JSON — a complete recorded pack identity whose hash matches. A pass still only
+   covers the assertions in this artifact.
 
 Older stored records are re-classified when state loads. A stored `passed` record is kept only
 when its stored raw TAP is complete and re-parses to the same plan, assertion count and
 assertion details, carries a self-declared local target, declares the matching pack hash and
-has a recorded pack identity. The loader also re-derives scenario attribution from the raw
-TAP and the current authored inventory for that suite: every assertion must map to exactly one
-scenario, every authored scenario must have exactly one passing assertion, and stored scenario
-ids, match classifications, assertion results and record order/count must match the derived
-records exactly. Omitted, duplicated, reordered or reworded records, a wrong scenario id, a
-rewritten match classification, or a stored record whose raw TAP is missing or truncated all
-become `incomplete` with a "Reclassified as incomplete on load" warning that names the
-problem. Totals are recomputed from the raw TAP; an edited status, total or assertion list
-cannot survive a reload. The scenario evidence is not rewritten, and an `incomplete` record is
-never upgraded to `passed` on load. `localStorage` is local, editable storage — this
-revalidation catches inconsistency, not a determined editor, and is not tamper-proof storage.
+has a recorded pack identity. Ingestion and the loader share one completeness rule
+(`tapCompletenessProblem`): the plan must be a positive integer, the parsed assertion count
+must equal it exactly, and the assertion numbers must be the ordered sequence 1..plan. A
+stored pass whose raw TAP declares `1..3` while only two numbered assertions were captured is
+therefore downgraded even when the stored plan, totals and scenario records agree with the
+edited TAP. The recorded `packIdentity.projectId` must also match the `projectId` of the
+recorded suite, the suite id must identify that exact suite, and the scenarios used to
+reconstruct evidence are only those belonging to that suite and project. A stale, moved,
+missing or mismatched suite/project relationship cannot preserve a pass. The loader also
+re-derives scenario attribution from the raw TAP and the current authored inventory for that
+suite: every assertion must map to exactly one scenario, every authored scenario must have
+exactly one passing assertion, and stored scenario ids, match classifications, assertion
+results and record order/count must match the derived records exactly. Omitted, duplicated,
+reordered or reworded records, a wrong scenario id, a rewritten match classification, or a
+stored record whose raw TAP is missing or truncated all become `incomplete` with a
+"Reclassified as incomplete on load" warning that names the problem. Totals are recomputed
+from the raw TAP; an edited status, total or assertion list cannot survive a reload. The
+scenario evidence is not rewritten, and an `incomplete` record is never upgraded to `passed`
+on load. `localStorage` is local, editable storage — this revalidation catches inconsistency,
+not a determined editor, and is not tamper-proof storage.
 
 Totals report `total` (plan when present), `passed`, `failed`, `skipped`, `unknown` and
 `missing`. `unknown` counts assertions whose result could not be decided (a TODO

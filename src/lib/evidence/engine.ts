@@ -13,7 +13,7 @@ import type {
   Suite,
 } from '../types';
 import type { TestPackResult } from '../pgtap';
-import { parseTap, targetClassFromText, type ParsedTap } from './tap';
+import { parseTap, tapCompletenessProblem, targetClassFromText, type ParsedTap } from './tap';
 
 export const EVIDENCE_LIMITS = {
   maxBytes: 1_500_000,
@@ -346,8 +346,7 @@ export function classifyExecution(input: ClassifyInput): ExecutionStatus {
     return 'incomplete';
   }
   if (parsed.bailOut) return 'incomplete';
-  if (parsed.plan === null) return 'incomplete';
-  if (parsed.assertions.length < parsed.plan) return 'incomplete';
+  if (tapCompletenessProblem(parsed)) return 'incomplete';
   if (match.unknownIds.length > 0 || match.ambiguousIds.length > 0) return 'incomplete';
   if (match.unlisted > 0 || match.missing > 0) return 'incomplete';
   if (match.duplicateNumbers.length > 0) return 'incomplete';
@@ -357,7 +356,6 @@ export function classifyExecution(input: ClassifyInput): ExecutionStatus {
   if (parsed.assertions.filter((assertion) => assertion.result === 'fail').length > 0) {
     return 'failed';
   }
-  if (parsed.assertions.length !== parsed.plan) return 'incomplete';
   return 'passed';
 }
 

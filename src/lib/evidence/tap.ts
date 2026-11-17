@@ -477,3 +477,25 @@ export function targetClassFromText(parsed: ParsedTap): EvidenceTargetClass {
   }
   return 'unstated';
 }
+
+/**
+ * Single definition of a complete, fully numbered TAP run: a positive plan
+ * that exactly equals the captured assertions, numbered 1..plan in order.
+ * Ingestion and persisted-pass revalidation both use it so their rules cannot
+ * drift apart.
+ */
+export function tapCompletenessProblem(parsed: ParsedTap): string | null {
+  if (parsed.plan === null) return 'the TAP plan is missing.';
+  if (!Number.isInteger(parsed.plan) || parsed.plan < 1) {
+    return 'the TAP plan is not a positive integer.';
+  }
+  if (parsed.assertions.length !== parsed.plan) {
+    return `the artifact contains ${parsed.assertions.length} assertion${
+      parsed.assertions.length === 1 ? '' : 's'
+    } but the TAP plan declares ${parsed.plan}.`;
+  }
+  if (parsed.assertions.some((assertion, index) => assertion.number !== index + 1)) {
+    return `assertion numbering is not the complete ordered sequence 1..${parsed.plan}.`;
+  }
+  return null;
+}

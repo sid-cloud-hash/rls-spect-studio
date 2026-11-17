@@ -102,17 +102,20 @@ native binary is permitted on the target host.
    two metadata lines shown there (`# target: local disposable Supabase stack` and the
    current pack SHA-256), prepend them to your TAP output, and import the file. The parser
    matches assertions by `Scenario <id>:` tags, recomputes the artifact hash from the
-   imported bytes and only marks a run `passed` when the plan is complete, every assertion
-   matched, the target is self-declared local, the generated pack belongs to the selected
-   project and suite, and the declared pack hash equals the generated pack. A `Result: FAIL`,
+   imported bytes and only marks a run `passed` when the plan is a positive integer exactly
+   equal to the number of assertions numbered 1..plan in order, every assertion matched, the
+   target is self-declared local, the generated pack belongs to the selected project and
+   suite, and the declared pack hash equals the generated pack. A `Result: FAIL`,
    a failed or dubious subtest, contradictory plans/summaries or numbering, a hosted hint, or
    a JSON environment that contradicts the embedded raw TAP keeps the record `incomplete`.
    Re-importing an evidence JSON re-parses its raw TAP and re-checks its recorded pack hash
    and identity against the current selection; legacy JSON without a complete recorded pack
    identity never passes. Stored passes are re-derived from their raw TAP and the current
-   authored scenario inventory when state loads: scenario ids, match classifications,
-   assertion results and record counts must agree exactly, or the record is downgraded to
-   `incomplete`. Totals are recomputed from the raw TAP rather than trusted from storage.
+   authored scenario inventory when state loads: the same plan-count rule is applied, the
+   recorded `projectId` must match the recorded suite, only scenarios owned by that suite and
+   project are used, and scenario ids, match classifications, assertion results and record
+   counts must agree exactly, or the record is downgraded to `incomplete`. Totals are
+   recomputed from the raw TAP rather than trusted from storage.
    Do not insert a hash into the file itself.
 8. Build a verified execution report or JSON evidence export at
    `/app/reports?type=verified`.
@@ -154,6 +157,8 @@ npm ci
 npm run typecheck
 npm test
 npm run build
+npm audit --json
+npm audit --omit=dev --json
 ```
 
 The test suite covers classification honesty rules, agreement denominators, provenance,
@@ -161,13 +166,21 @@ identity-kind privilege handling, deterministic simulation, scenario creation, r
 completion, persisted-state validation and migration, report generation, TAP parsing
 including typed integrity issues (failed subtests, contradictory summaries and plans,
 numbering including entirely unnumbered output, conflicting target/hash headers, hosted
-hints), evidence classification and matching (including unstated, local and hosted targets,
-missing, matching and mismatched pack hashes, missing project or suite, artifact hash
-recomputation and JSON round-trips), raw-TAP-authoritative JSON imports, load-time
-revalidation of stored passes against the authored scenario inventory, generator preflight
-including effective role, ownership, trigger and rewrite-rule checks, combined `ALTER TABLE`
-parsing, deterministic insights, verified-report escaping and route smoke rendering. It does
-not claim runtime security coverage of any database.
+hints), the shared plan-completeness rule (positive plan, exact assertion count, ordered
+1..plan numbering), evidence classification and matching (including unstated, local and
+hosted targets, missing, matching and mismatched pack hashes, missing project or suite,
+artifact hash recomputation and JSON round-trips), raw-TAP-authoritative JSON imports,
+load-time revalidation of stored passes against the plan rule, recorded project/suite
+identity and the authored scenario inventory, generator preflight including effective role,
+ownership, trigger and rewrite-rule checks, combined `ALTER TABLE` parsing, deterministic
+insights, verified-report escaping and route smoke rendering. It does not claim runtime
+security coverage of any database.
+
+The CI `audit` job runs both audit commands, records their exit statuses, writes a
+human-readable summary into the run summary and uploads the JSON reports as the
+`dependency-audit` artifact. Findings are report-only and never change the verify job's
+typecheck, test or build results. See [docs/DEPENDENCY_AUDIT.md](docs/DEPENDENCY_AUDIT.md)
+for the dated findings and production impact assessment.
 
 `.github/workflows/pgtap-e2e.yml` additionally generates the pgTAP pack, starts a disposable
 local Supabase stack, verifies the exact project container and published DB port, runs
@@ -206,6 +219,11 @@ finding status.
   container and DB port from `supabase/config.toml`, and refuses ambiguous or hosted targets.
 - `localStorage` evidence is revalidated against raw TAP and the current scenario inventory,
   but it is still editable local storage, not authenticated storage.
+- Dependency audit: two moderate advisories remain in the production React Router
+  dependency and dev-only critical/high advisories remain in Vite/Vitest. Every available
+  fix is a breaking major upgrade and was not applied; see
+  [docs/DEPENDENCY_AUDIT.md](docs/DEPENDENCY_AUDIT.md). The application is not certified
+  free of vulnerabilities.
 - Completed run results are immutable snapshots. Review flags are live annotations on
   scenarios and do not rewrite historical runs.
 - No ESLint configuration yet; typecheck and tests are the current static gates.

@@ -11,7 +11,7 @@ import {
 } from './engine';
 import { classifyResult } from './classify';
 import { matchAssertions } from './evidence/engine';
-import { parseTap, targetClassFromText } from './evidence/tap';
+import { parseTap, tapCompletenessProblem, targetClassFromText } from './evidence/tap';
 import type {
   DemoState,
   EvidenceAssertion,
@@ -319,7 +319,7 @@ function storedPassProblem(input: {
   assertions: EvidenceAssertion[];
   records: EvidenceScenarioRecord[];
   totals: EvidenceTotals | null;
-  suiteExists: boolean;
+  suite: Suite | null;
   scenarios: Scenario[];
 }): StoredPassCheck {
   const fail = (problem: string): StoredPassCheck => ({ problem, totals: null });
@@ -329,8 +329,10 @@ function storedPassProblem(input: {
   if (!input.packIdentity || !input.testPackSha256) {
     return fail('a parsed pass requires recorded pack identity and a test-pack SHA-256.');
   }
-  if (!input.suiteExists) {
-    return fail('the authored suite recorded in this evidence no longer exists.');
+  if (!input.suite) {
+    return fail(
+      'the authored suite and project recorded in this evidence no longer exist or no longer match.',
+    );
   }
   if (
     input.environment.targetClass !== 'self-declared-local' ||
@@ -356,6 +358,10 @@ function storedPassProblem(input: {
   }
   if (parsed.plan === null || parsed.plan !== input.plan) {
     return fail('the stored plan does not match the raw TAP plan.');
+  }
+  const planProblem = tapCompletenessProblem(parsed);
+  if (planProblem) {
+    return fail(`the stored raw TAP is not a complete run: ${planProblem}`);
   }
   if (parsed.assertions.length !== input.assertions.length) {
     return fail('the stored assertions do not match the raw TAP.');
@@ -513,9 +519,13 @@ function normalizeEvidence(
         'Reclassified as incomplete on load: a parsed pass requires a self-declared local target and a matching test-pack SHA-256. This record was stored under the older rule.',
       );
     } else {
-      const suiteId = packIdentity?.suiteId;
-      const suiteExists =
-        typeof suiteId === 'string' && inventory.suites.some((suite) => suite.id === suiteId);
+      const suite = packIdentity
+        ? inventory.suites.find(
+            (candidate) =>
+              candidate.id === packIdentity.suiteId &&
+              candidate.projectId === packIdentity.projectId,
+          ) ?? null
+        : null;
       const check = storedPassProblem({
         rawTap: rawTapValue,
         rawComplete,
@@ -527,8 +537,13 @@ function normalizeEvidence(
         assertions,
         records,
         totals: claimedTotals(value.totals),
-        suiteExists,
-        scenarios: inventory.scenarios.filter((scenario) => scenario.suiteId === suiteId),
+        suite,
+        scenarios: suite
+          ? inventory.scenarios.filter(
+              (scenario) =>
+                scenario.suiteId === suite.id && scenario.projectId === suite.projectId,
+            )
+          : [],
       });
       if (check.problem) {
         status = 'incomplete';
