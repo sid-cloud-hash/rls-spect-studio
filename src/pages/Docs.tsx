@@ -2,6 +2,7 @@ import { Link } from 'react-router-dom';
 import { PageHeader } from '../components/ui/PageHeader';
 import { Icon } from '../components/ui/Icon';
 import { DemoTag, PrivilegedNote, StaticTag } from '../components/ui/StatusPill';
+import { DOCS_VERIFIED_ON, PGTAP_VERSION, SUPABASE_CLI_VERSION } from '../lib/pgtap';
 import { useDocumentTitle } from '../lib/useDocumentTitle';
 
 export function Docs() {
@@ -216,8 +217,9 @@ export function Docs() {
               the SQL, or store pgTAP output.
             </p>
             <p>
-              Verified on <span className="mono">2026-11-16</span>: Supabase CLI{' '}
-              <span className="mono">3.1.0</span> and pgTAP <span className="mono">1.3.4</span>.
+              Verified on <span className="mono">{DOCS_VERIFIED_ON}</span>: Supabase CLI{' '}
+              <span className="mono">{SUPABASE_CLI_VERSION}</span> and pgTAP{' '}
+              <span className="mono">{PGTAP_VERSION}</span>.
               Generated files target <span className="mono">supabase/tests/</span> and are written
               for the local <span className="mono">supabase test db</span> workflow, where each file
               runs inside its own transaction and is rolled back.

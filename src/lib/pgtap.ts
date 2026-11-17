@@ -11,8 +11,8 @@ import type {
 } from './types';
 
 export const SUPABASE_CLI_VERSION = '3.1.0';
-export const PGTAP_VERSION = '1.3.4';
-export const DOCS_VERIFIED_ON = '2026-11-16';
+export const PGTAP_VERSION = '1.3.3';
+export const DOCS_VERIFIED_ON = '2026-11-17';
 
 /**
  * Deterministic identities used only inside generated local test packs.
@@ -27,6 +27,20 @@ export const IDENTITY_UUIDS: Record<string, string> = {
 
 /** A fixture row owned by someone other than the acting test identity. */
 export const OTHER_USER_UUID = '0ffe0000-0000-4000-8000-0000000000f1';
+
+const OTHER_IDENTITY_ORDER = ['user-a', 'user-b', 'editor'] as const;
+
+/**
+ * Cross-user fixtures are owned by a second configured identity so deny checks
+ * exercise two real authenticated users. The synthetic fixture owner is only a
+ * fallback for identities that have no configured counterpart.
+ */
+function otherIdentityUuid(identityId: string): string | null {
+  for (const candidate of OTHER_IDENTITY_ORDER) {
+    if (candidate !== identityId && IDENTITY_UUIDS[candidate]) return IDENTITY_UUIDS[candidate];
+  }
+  return null;
+}
 
 export type ExclusionCode =
   | 'project-not-imported'
@@ -481,6 +495,7 @@ function readmeFor(
   pack: Omit<TestPackResult, 'readme'>,
   fixtureLines: string[],
   authLines: string[],
+  fixtureOwners: string[],
 ): string {
   const usedIdentities = Array.from(
     new Set(pack.generated.map((item) => item.identityId)),
@@ -514,8 +529,16 @@ function readmeFor(
           )
           .join('\n');
 
+  const usedIdentityUuids = new Set(usedIdentities.map((identity) => IDENTITY_UUIDS[identity.id]));
+  const extraOwnerRows = fixtureOwners
+    .filter((uuid) => !usedIdentityUuids.has(uuid))
+    .map((uuid) => {
+      const id = Object.keys(IDENTITY_UUIDS).find((key) => IDENTITY_UUIDS[key] === uuid);
+      return `| Fixture owner${id ? ` (${id})` : ''} | \`${uuid}\` | Owns rows that must stay invisible to the acting identity. |`;
+    });
+
   const identityRows =
-    usedIdentities.length === 0
+    usedIdentities.length === 0 && extraOwnerRows.length === 0
       ? '_No authenticated identities were used._'
       : [
           '| Identity | JWT `sub` | Notes |',
@@ -526,7 +549,7 @@ function readmeFor(
                 identity.note
               } |`,
           ),
-          `| Fixture owner (other authenticated user) | \`${OTHER_USER_UUID}\` | Owns rows that must stay invisible to the acting identity. |`,
+          ...extraOwnerRows,
         ].join('\n');
 
   return `# pgTAP test pack — ${oneLine(input.project.name)} / ${oneLine(input.suite.name)}
@@ -819,15 +842,16 @@ export function generateTestPack(input: GenerateTestPackInput): TestPackResult {
     }
 
     const currentUuid = IDENTITY_UUIDS[identity.id];
-    const rowOwner = scenario.expected === 'allow' ? currentUuid : OTHER_USER_UUID;
-    const fixtureRowId = deterministicUuid(`${table.displayName}|row|${rowOwner}`);
+    const fixtureOwner =
+      scenario.expected === 'allow' ? currentUuid : otherIdentityUuid(identity.id) ?? OTHER_USER_UUID;
+    const fixtureRowId = deterministicUuid(`${table.displayName}|row|${fixtureOwner}`);
     const insertRowId = deterministicUuid(`${table.displayName}|insert|${scenario.id}`);
     const assertion = buildAssertion(
       scenario,
       table,
       scenario.operation === 'INSERT' ? insertRowId : fixtureRowId,
       insertRowId,
-      scenario.expected === 'allow' ? currentUuid : OTHER_USER_UUID,
+      scenario.expected === 'allow' ? currentUuid : fixtureOwner,
       owner.name,
     );
     generated.push({
@@ -842,7 +866,7 @@ export function generateTestPack(input: GenerateTestPackInput): TestPackResult {
       scenario,
       table,
       ownerColumn: owner.name,
-      ownerId: rowOwner,
+      ownerId: fixtureOwner,
       ...(scenario.operation === 'INSERT' ? {} : { fixtureRowId }),
     });
   }
@@ -868,8 +892,11 @@ export function generateTestPack(input: GenerateTestPackInput): TestPackResult {
 
   const fixtureLines: string[] = [];
   const authLines: string[] = [];
-  const authIds = new Set<string>([OTHER_USER_UUID]);
-  for (const item of prepared) authIds.add(IDENTITY_UUIDS[item.scenario.identityId]);
+  const authIds = new Set<string>();
+  for (const item of prepared) {
+    authIds.add(IDENTITY_UUIDS[item.scenario.identityId]);
+    authIds.add(item.ownerId);
+  }
   for (const uuid of Array.from(authIds).sort()) {
     const id = Object.keys(IDENTITY_UUIDS).find((key) => IDENTITY_UUIDS[key] === uuid);
     authLines.push(
@@ -982,9 +1009,10 @@ export function generateTestPack(input: GenerateTestPackInput): TestPackResult {
     generated.length > 0
       ? { name: `supabase/tests/${slug}_rls_test.sql`, contents: sql }
       : null;
+  const fixtureOwners = Array.from(new Set(prepared.map((item) => item.ownerId))).sort();
   const readme = {
     name: `supabase/tests/${slug}_README.md`,
-    contents: readmeFor(input, base, fixtureLines, authLines),
+    contents: readmeFor(input, base, fixtureLines, authLines, fixtureOwners),
   };
 
   return { ...base, sqlFile, readme };

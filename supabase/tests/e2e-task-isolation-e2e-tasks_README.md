@@ -1,0 +1,116 @@
+# pgTAP test pack — E2E tasks / E2E task isolation
+
+> **UNEXECUTED.** This file was generated statically from imported migration text and
+> scenarios. RLSpect Studio has not contacted a database, has not run these tests, and
+> has not recorded any pgTAP output. Do not treat this pack as evidence until you run it
+> locally and record the actual result.
+
+## Versions and supported local workflow
+
+- Generated against **Supabase CLI 3.1.0** (npm package `supabase`) and **pgTAP 1.3.3**.
+- Documentation checked on 2026-11-17.
+- Default and only target: a **local Supabase development database** started by `supabase start`.
+- Apply the imported migrations locally (for example `supabase db reset`), then run `supabase test db`.
+- `supabase test db` discovers `supabase/tests/*.sql` and runs each file in its own transaction that is rolled back.
+- Do **not** point this pack at production, a hosted project, or a `--remote` target.
+
+## Prerequisites
+
+1. Docker and the Supabase CLI are installed locally.
+2. The local database schema matches the migration files named in this pack.
+3. The `authenticated` role has the table privileges required by the scenarios (SELECT,
+   INSERT, UPDATE, DELETE). Missing grants make tests fail; they never make a denied
+   check pass. This pack does not grant privileges.
+4. The test runner connects as a role that can insert into `auth.users` and bypass RLS
+   for fixture setup. The default `postgres` role used by `supabase test db` does this.
+
+## Provenance
+
+- Project: E2E tasks (`proj-e2e-tasks`)
+- Suite: E2E task isolation (`suite-e2e-tasks`)
+- Inventory imported at: 2026-11-17T00:00:00.000Z
+- Source files: `20261117090000_tasks_e2e.sql`
+- Scenario IDs: `e2e-case-a`, `e2e-case-b`, `e2e-case-c`, `e2e-case-d`, `e2e-case-e`, `e2e-case-f`, `e2e-case-g`
+- Generated assertions: 7
+
+## Test identities
+
+The tests use the JWT subject claim, not user-editable metadata. Each authenticated block
+sets `role` and `request.jwt.claim.sub` inside the transaction, then resets both.
+
+| Identity | JWT `sub` | Notes |
+| --- | --- | --- |
+| User A · Ana Ruiz (`user-a`) | `8f2a0000-0000-4000-8000-0000000000a1` | Signed in as customer 8f2a… and owns the demo records. |
+| User B · Ben Ito (`user-b`) | `51c90000-0000-4000-8000-0000000000b1` | Signed in as customer 51c9… and must not see Ana’s rows. |
+
+`anon` and `service_role` are never used to claim an RLS result:
+- `anon` checks are excluded unless anonymous table grants are known from the import; they
+  are not in this pack.
+- `service_role` bypasses RLS (BYPASSRLS), so any check under that role is excluded as
+  not applicable rather than reported as a pass.
+
+## Fixtures
+
+Fixtures run before the role switches and are removed by the final `rollback`.
+
+Auth users created in the transaction:
+- `51c90000-0000-4000-8000-0000000000b1` (user-b) — pgtap-user-b@example.invalid
+- `8f2a0000-0000-4000-8000-0000000000a1` (user-a) — pgtap-user-a@example.invalid
+
+Fixture rows inserted:
+- tasks: id `4637c8a6-6e4d-474a-86f4-d76376c4d717`, owner `8f2a0000-0000-4000-8000-0000000000a1` — one deterministic isolated row.
+
+All fixture IDs are deterministic for this scenario set. Existing rows are not updated or
+deleted. `auth.users` inserts use `on conflict (id) do nothing` so a local user with the
+same ID is left untouched.
+
+## Expected results
+
+| Scenario | Table | Operation | Test identity | Expected |
+| --- | --- | --- | --- | --- |
+| e2e-case-a | tasks | SELECT | user-a | allow |
+| e2e-case-b | tasks | SELECT | user-b | deny |
+| e2e-case-c | tasks | INSERT | user-a | allow |
+| e2e-case-d | tasks | INSERT | user-b | deny |
+| e2e-case-e | tasks | UPDATE | user-a | allow |
+| e2e-case-f | tasks | UPDATE | user-b | deny |
+| e2e-case-g | tasks | DELETE | user-b | deny |
+
+## Cannot generate safely
+
+These scenarios were not emitted. The reason is shown verbatim instead of guessing at a
+test that could pass for the wrong reason.
+
+_None._
+
+## Cleanup and rollback
+
+- The file starts with `begin;` and ends with `rollback;`.
+- Any fixture rows, JWT settings, and row changes (including denied DELETE attempts) are
+  discarded with the transaction.
+- The generated SQL contains no `commit`, `truncate`, `drop table`, or fixture cleanup
+  against customer rows.
+- If an assertion fails, pgTAP still executes `rollback`; no fixture persists.
+
+## What these tests do not prove
+
+- Table or function grants, column privileges, triggers, defaults, constraints, or
+  application-level authorization.
+- Policies that depend on custom claims, roles other than `authenticated`, joins, or
+  functions are not modelled and are excluded rather than guessed.
+- Anonymous access, service-role access, and any hosted or production environment.
+- A passing local run does not prove production is configured the same way.
+
+## Recording actual output
+
+Run `supabase test db` locally and keep the pgTAP output with the pull request or audit
+record. This export is still labelled **UNEXECUTED** until real output is recorded; no
+pgTAP output is imported automatically in this phase.
+
+## Run
+
+```bash
+supabase start
+supabase db reset
+supabase test db
+```
