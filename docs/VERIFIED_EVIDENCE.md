@@ -124,6 +124,9 @@ pass.
 2. **incomplete** — any of the following is sufficient:
    - no selected project or suite, no generated pack, no declared pack hash, or a declared
      pack hash that differs from the recomputed pack hash;
+   - a generated pack whose provenance names another project or suite, or a JSON record
+     whose recorded pack hash or recorded pack identity conflicts with the current
+     selection;
    - no self-declared local target (unstated or hosted);
    - a bail out, missing plan, fewer assertions than the plan declares, no authored
      scenarios to match;
@@ -185,8 +188,14 @@ that it was not trusted.
 
 A record is bound only when the import had a selected project and suite, a pack could be
 generated, and the artifact both declares `# test-pack-sha256:` and matches the hash
-computed from the currently generated pack SQL. Assertions from a different suite never
-borrow this binding: unknown scenario ids stay unmatched and force `incomplete`.
+computed from the currently generated pack SQL. The generated pack must also carry
+provenance for the selected project and suite: a pack generated for another project or
+suite is rejected even when its SQL hash happens to match. On JSON re-import, a recorded
+`pack.sha256` or a recorded `pack.identity` that names a different pack or a different
+project/suite also forces `incomplete`; conflicting metadata is never outvoted by another
+matching hash. Assertions from a different suite never borrow this binding: unknown
+scenario ids stay unmatched and force `incomplete`. Legacy JSON that omits the pack block
+still imports, but missing metadata never upgrades a record to `passed`.
 
 ### Hash re-verification
 
@@ -196,8 +205,10 @@ hash proves file integrity after import, not who ran the file or where. Exportin
 writes `rls-spect-evidence/v1` JSON containing `source.sha256`, `pack.sha256` (recomputed),
 `pack.declaredSha256` (what the artifact declared), the parsed assertions and `rawTap`;
 re-importing it re-hashes and re-parses the raw text and reports a mismatch as `invalid`.
-Older exports that contain only `format`, `source` and `rawTap` still import: they are
-treated as `incomplete` because they lack target and pack binding.
+The re-import also compares the recorded `pack.sha256` and `pack.identity` with the pack
+generated for the current selection; a conflict is `incomplete`, not a pass. Older exports
+that contain only `format`, `source` and `rawTap` still import: they are treated as
+`incomplete` because they lack target and pack binding.
 
 ## Security and privacy boundaries
 
@@ -284,8 +295,9 @@ The evidence tests live next to the code:
   runs, incomplete plans, skips and duplicate numbers; passing assertions with no target,
   a self-declared local target, a hosted target, a missing or mismatched pack hash, and no
   selected project or suite; artifact hash recomputation instead of a self-declared hash;
-  JSON export/re-import round-trips, tampered JSON and older JSON exports; rejected inputs
-  and the assertion cap.
+  JSON export/re-import round-trips, tampered JSON, conflicting recorded pack hashes and
+  identities, forged JSON status/totals, and older JSON exports; rejected inputs and the
+  assertion cap.
 - `src/lib/demoState.test.ts` — validation and migration, interrupted-run recovery, and
   reclassification of stored passes that predate target and pack binding.
 - `src/lib/insights.test.ts` — failure direction, missing/unknown/grouping insights and
