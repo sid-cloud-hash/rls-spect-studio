@@ -145,12 +145,12 @@ function qLiteral(value: string): string {
   return `'${value.replace(/'/g, "''")}'`;
 }
 
-function wrapSql(body: string): string {
-  let tag = '$pgtap$';
+function wrapSql(body: string, baseTag = 'pgtap'): string {
   let suffix = 0;
+  let tag = `$${baseTag}$`;
   while (body.includes(tag)) {
     suffix += 1;
-    tag = `$pgtap${suffix}$`;
+    tag = `$${baseTag}${suffix}$`;
   }
   return `${tag}${body}${tag}`;
 }
@@ -509,7 +509,8 @@ function preflightFor(tables: PreflightTable[]): string[] {
     const table = entry.table;
     lines.push(
       `-- RLSpect preflight for ${commentText(table.displayName)}: fail closed before fixtures.`,
-      'do $rls_preflight$',
+    );
+    const body: string[] = [
       'declare',
       '  v_oid oid;',
       '  v_kind "char";',
@@ -519,12 +520,13 @@ function preflightFor(tables: PreflightTable[]): string[] {
       '  v_role_super boolean;',
       '  v_role_bypass boolean;',
       '  v_trigger text;',
+      '  v_trigger_relation text;',
       '  v_rule text;',
-    );
+    ];
     if (entry.insertColumns.length > 0) {
-      lines.push('  v_seq_schema text;', '  v_seq_name text;', '  v_column text;');
+      body.push('  v_seq_schema text;', '  v_seq_name text;', '  v_column text;');
     }
-    lines.push(
+    body.push(
       'begin',
       '  select c.oid, c.relkind, c.relrowsecurity, c.relforcerowsecurity, c.relowner',
       '    into v_oid, v_kind, v_rls, v_force, v_owner',
@@ -558,12 +560,25 @@ function preflightFor(tables: PreflightTable[]): string[] {
       '',
       '  -- A BEFORE trigger that returns NULL or a DO INSTEAD rule can change what an',
       '  -- is_empty() assertion observes, so unmodelled rewrite behaviour fails closed.',
-      '  select t.tgname into v_trigger',
+      '  -- Partitioned tables are checked together with every descendant relation,',
+      '  -- because a trigger on a leaf partition affects rows of the tested parent.',
+      '  with recursive descendants as (',
+      '    select v_oid as relid',
+      '    union all',
+      '    select i.inhrelid',
+      '      from pg_catalog.pg_inherits i',
+      '      join descendants d on i.inhparent = d.relid',
+      '  )',
+      '  select t.tgname, n.nspname || \'.\' || c.relname',
+      '    into v_trigger, v_trigger_relation',
       '    from pg_catalog.pg_trigger t',
-      "   where t.tgrelid = v_oid and not t.tgisinternal and t.tgenabled <> 'D'",
+      '    join descendants d on d.relid = t.tgrelid',
+      '    join pg_catalog.pg_class c on c.oid = t.tgrelid',
+      '    join pg_catalog.pg_namespace n on n.oid = c.relnamespace',
+      "   where not t.tgisinternal and t.tgenabled <> 'D'",
       '   order by t.tgname limit 1;',
       '  if found then',
-      `    raise exception 'RLSpect preflight failed: %.% has an enabled user-defined trigger %. Trigger behavior is not modelled by this pack and could mask row-level security results.', ${schema}, ${name}, v_trigger;`,
+      `    raise exception 'RLSpect preflight failed: %.% or a descendant relation has an enabled user-defined trigger % on %. Trigger behavior is not modelled by this pack and could mask row-level security results.', ${schema}, ${name}, v_trigger, v_trigger_relation;`,
       '  end if;',
       '  select r.rulename into v_rule',
       '    from pg_catalog.pg_rewrite r',
@@ -575,7 +590,7 @@ function preflightFor(tables: PreflightTable[]): string[] {
     );
     if (entry.insertColumns.length > 0) {
       const provided = entry.alwaysInsertedColumns.map((column) => qLiteral(column)).join(', ');
-      lines.push(
+      body.push(
         '',
         '  -- A missing privilege would surface as "permission denied for table", which must',
         '  -- never satisfy an assertion that expects an RLS policy denial.',
@@ -584,7 +599,7 @@ function preflightFor(tables: PreflightTable[]): string[] {
         '  end if;',
       );
       for (const column of entry.insertColumns) {
-        lines.push(
+        body.push(
           `  if not pg_catalog.has_column_privilege(${role}, v_oid, ${qLiteral(column)}, 'INSERT') then`,
           `    raise exception 'RLSpect preflight failed: role authenticated lacks INSERT privilege on column %.%.%.', ${schema}, ${name}, ${qLiteral(
             column,
@@ -592,7 +607,7 @@ function preflightFor(tables: PreflightTable[]): string[] {
           '  end if;',
         );
       }
-      lines.push(
+      body.push(
         '',
         '  for v_seq_schema, v_seq_name, v_column in',
         '    select sn.nspname, sc.relname, a.attname',
@@ -610,7 +625,8 @@ function preflightFor(tables: PreflightTable[]): string[] {
         '  end loop;',
       );
     }
-    lines.push('end', '$rls_preflight$;', '');
+    body.push('end');
+    lines.push(`do ${wrapSql(body.join('\n'), 'rls_preflight')};`, '');
   }
   return lines;
 }
@@ -718,8 +734,10 @@ function readmeFor(
 
 ## Runtime preflight
 
-Before any fixture or assertion, the SQL runs one \`do $rls_preflight$\` block per table
-referenced by the assertions. It aborts the file with \`RLSpect preflight failed: …\` when the
+Before any fixture or assertion, the SQL runs one dollar-quoted \`do\` block per table
+referenced by the assertions. The delimiter is derived from the complete block body, so an
+imported identifier can never terminate the block. It aborts the file with
+\`RLSpect preflight failed: …\` when the
 table is missing from its schema, is not an ordinary or partitioned table, has row-level
 security disabled (read from \`pg_class.relrowsecurity\`), or — for tables with INSERT checks —
 when \`authenticated\` lacks schema \`USAGE\`, column \`INSERT\`, or a required sequence \`USAGE\`.
@@ -727,7 +745,8 @@ It also aborts when \`authenticated\` does not exist, is \`SUPERUSER\` or \`BYPA
 effectively owns the table (including through role membership) without
 \`relforcerowsecurity = true\`. A table with an enabled user-defined trigger or a user-defined
 rewrite rule other than \`_RETURN\` is rejected before fixtures because those behaviors are not
-modelled and could mask row-level security results; internal triggers are ignored. The block
+modelled and could mask row-level security results; triggers are checked on the table and on
+every descendant partition, while internal triggers are ignored. The block
 is not a pgTAP assertion and does not change the plan. A failure means the database does not
 match the assumptions in this pack; fix the schema or grants rather than removing the
 preflight. The preflight checks these conditions but does not certify the whole RLS design,

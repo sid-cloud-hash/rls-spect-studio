@@ -6,7 +6,8 @@ import type { Project, Scenario, Suite } from '../types';
 export const E2E_CREATED_AT = '2026-11-17T00:00:00.000Z';
 
 export interface E2eCase {
-  readonly key: 'A' | 'B' | 'C' | 'D' | 'E' | 'F' | 'G';
+  readonly key: 'A' | 'B' | 'C' | 'D' | 'E' | 'F' | 'G' | 'H';
+  readonly table?: 'public.tasks' | 'public.events';
   readonly operation: 'SELECT' | 'INSERT' | 'UPDATE' | 'DELETE';
   readonly identityId: 'user-a' | 'user-b';
   readonly expected: 'allow' | 'deny';
@@ -14,7 +15,8 @@ export interface E2eCase {
 }
 
 /**
- * The seven ownership cases required for the disposable local harness.
+ * The ownership cases required for the disposable local harness, including
+ * one INSERT against a partitioned table with a leaf partition.
  * The SQL is generated from these definitions by the real generateTestPack().
  */
 export const E2E_CASES: readonly E2eCase[] = [
@@ -67,6 +69,14 @@ export const E2E_CASES: readonly E2eCase[] = [
     expected: 'deny',
     title: 'U-B cannot delete a U-A row.',
   },
+  {
+    key: 'H',
+    table: 'public.events',
+    operation: 'INSERT',
+    identityId: 'user-a',
+    expected: 'allow',
+    title: 'U-A inserts a row it owns into a partitioned table.',
+  },
 ];
 
 const SCENARIO_OBSERVATION = {
@@ -83,10 +93,18 @@ export interface E2eHarness {
   pack: TestPackResult;
 }
 
-export function buildE2eHarness(fixture: { name: string; text: string }): E2eHarness {
-  const parsed = parseMigrationFiles([
-    { name: fixture.name, size: fixture.text.length, text: fixture.text },
-  ]);
+export interface E2eFixture {
+  name: string;
+  text: string;
+}
+
+export function buildE2eHarness(fixture: E2eFixture | readonly E2eFixture[]): E2eHarness {
+  const fixtures = (
+    Array.isArray(fixture) ? fixture : [fixture]
+  ) as readonly E2eFixture[];
+  const parsed = parseMigrationFiles(
+    fixtures.map((item) => ({ name: item.name, size: item.text.length, text: item.text })),
+  );
   if (!parsed.inventory) throw new Error(`the SQL fixture did not parse: ${parsed.errors.join(' ')}`);
   const inventory = { ...parsed.inventory, importedAt: E2E_CREATED_AT };
 
@@ -115,7 +133,7 @@ export function buildE2eHarness(fixture: { name: string; text: string }): E2eHar
     id: 'suite-e2e-tasks',
     projectId: project.id,
     name: 'E2E task isolation',
-    description: 'Seven cross-user ownership checks executed by supabase test db.',
+    description: 'Eight cross-user ownership checks executed by supabase test db.',
     createdAt: E2E_CREATED_AT,
   };
 
@@ -123,7 +141,7 @@ export function buildE2eHarness(fixture: { name: string; text: string }): E2eHar
     id: `e2e-case-${item.key.toLowerCase()}`,
     projectId: project.id,
     suiteId: suite.id,
-    table: 'public.tasks',
+    table: item.table ?? 'public.tasks',
     operation: item.operation,
     identityId: item.identityId,
     expected: item.expected,

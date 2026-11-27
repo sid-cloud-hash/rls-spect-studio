@@ -519,8 +519,21 @@ export async function ingestEvidence(input: IngestInput): Promise<ExecutionEvide
       embedded.recordedPackSha256 !== null &&
       embedded.recordedProjectId !== null &&
       embedded.recordedSuiteId !== null;
-    declaredPackSha256 =
-      parsed.environment.declaredPackSha256 ?? embedded.declaredPackSha256;
+    // The raw TAP is the only authority for the declared pack hash. The JSON
+    // copy may only agree with it; it can never supply a missing declaration.
+    declaredPackSha256 = parsed.environment.declaredPackSha256;
+    if (embedded.rawTap !== null && embedded.declaredPackSha256) {
+      if (declaredPackSha256 === null) {
+        warnings.push(
+          'The JSON pack.declaredSha256 is ignored because the embedded raw TAP does not declare a test-pack SHA-256. The raw TAP is authoritative.',
+        );
+      } else if (declaredPackSha256 !== embedded.declaredPackSha256) {
+        jsonContradiction = true;
+        warnings.push(
+          'The JSON pack.declaredSha256 contradicts the test-pack-sha256 header in the embedded raw TAP. The raw TAP is authoritative, so this record cannot pass.',
+        );
+      }
+    }
     environmentOverride = embedded.environment;
     executedAtOverride = embedded.executedAt;
     if (embedded.rawTap !== null && embedded.environment) {

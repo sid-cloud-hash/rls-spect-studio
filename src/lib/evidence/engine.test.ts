@@ -270,6 +270,31 @@ describe('evidence ingestion', () => {
     expect(evidence.status).toBe('incomplete');
   });
 
+  it('does not let a pg_prove summary count stand in for an explicit TAP plan', async () => {
+    const packHash = await sha256Hex(PACK_SQL);
+    const evidence = await ingestEvidence({
+      fileName: 'summary-count.tap',
+      text: [
+        `# target: ${LOCAL_TARGET}`,
+        `# test-pack-sha256: ${packHash}`,
+        'ok 1 - Scenario scenario-a: customer reads own order',
+        'ok 2 - Scenario scenario-b: customer cannot read another order',
+        'Files=1, Tests=2',
+        'Result: PASS',
+        'All tests successful.',
+      ].join('\n'),
+      now,
+      pack: pack(),
+      project: project(),
+      suite: suite(),
+      scenarios: SCENARIOS,
+    });
+
+    expect(evidence.plan).toBeNull();
+    expect(evidence.status).toBe('incomplete');
+    expect(evidence.warnings.some((warning) => /explicit TAP plan/i.test(warning))).toBe(true);
+  });
+
   it('treats skipped assertions as incomplete', async () => {
     const evidence = await ingestEvidence({
       fileName: 'run.tap',
@@ -596,6 +621,78 @@ describe('evidence ingestion', () => {
     expect(reimported.status).toBe('incomplete');
     expect(
       reimported.warnings.some((warning) => /does not declare a test-pack/i.test(warning)),
+    ).toBe(true);
+  });
+
+  it('does not let JSON pack.declaredSha256 substitute for a missing raw TAP header', async () => {
+    const packHash = await sha256Hex(PACK_SQL);
+    const original = await ingestEvidence({
+      fileName: 'run.tap',
+      text: passingTap(LOCAL_TARGET, null),
+      now,
+      pack: pack(),
+      project: project(),
+      suite: suite(),
+      scenarios: SCENARIOS,
+    });
+    expect(original.status).toBe('incomplete');
+
+    const json = JSON.parse(buildEvidenceJson(original)) as {
+      rawTap: string;
+      pack: { declaredSha256: string | null };
+    };
+    expect(json.rawTap).not.toContain('test-pack-sha256');
+    json.pack.declaredSha256 = packHash;
+
+    const reimported = await ingestEvidence({
+      fileName: 'json-only-hash.json',
+      text: JSON.stringify(json),
+      now,
+      pack: pack(),
+      project: project(),
+      suite: suite(),
+      scenarios: SCENARIOS,
+    });
+
+    expect(reimported.declaredPackSha256).toBeNull();
+    expect(reimported.status).toBe('incomplete');
+    expect(
+      reimported.warnings.some((warning) => /does not declare a test-pack/i.test(warning)),
+    ).toBe(true);
+  });
+
+  it('keeps contradictory raw TAP and JSON declared pack hashes incomplete', async () => {
+    const packHash = await sha256Hex(PACK_SQL);
+    const original = await ingestEvidence({
+      fileName: 'run.tap',
+      text: passingTap(LOCAL_TARGET, packHash),
+      now,
+      pack: pack(),
+      project: project(),
+      suite: suite(),
+      scenarios: SCENARIOS,
+    });
+    expect(original.status).toBe('passed');
+
+    const json = JSON.parse(buildEvidenceJson(original)) as {
+      pack: { declaredSha256: string };
+    };
+    json.pack.declaredSha256 = 'f'.repeat(64);
+
+    const reimported = await ingestEvidence({
+      fileName: 'contradictory-pack.json',
+      text: JSON.stringify(json),
+      now,
+      pack: pack(),
+      project: project(),
+      suite: suite(),
+      scenarios: SCENARIOS,
+    });
+
+    expect(reimported.declaredPackSha256).toBe(packHash);
+    expect(reimported.status).toBe('incomplete');
+    expect(
+      reimported.warnings.some((warning) => /declaredSha256.*contradict|contradict.*declaredSha256/i.test(warning)),
     ).toBe(true);
   });
 

@@ -35,7 +35,7 @@ cleanup() {
     if restore_db; then
       echo 'Database restored after the unexpected failure.' >&2
     else
-      echo 'ERROR: restoration failed; the disposable database may be left mutated. Run `supabase db reset` manually.' >&2
+      printf '%s\n' 'ERROR: restoration failed; the disposable database may be left mutated. Run supabase db reset manually.' >&2
       if [[ "$status" -eq 0 ]]; then status=1; fi
     fi
   fi
@@ -132,7 +132,7 @@ before delete on public.tasks
 for each row execute function public.rls_spect_block_delete();
 commit;
 SQL
-run_tests 'negative-trigger' 'fail' 'has an enabled user-defined trigger rls_spect_block_delete'
+run_tests 'negative-trigger' 'fail' 'enabled user-defined trigger rls_spect_block_delete'
 restore_db
 mutation_active=0
 run_tests 'restored-after-trigger' 'pass'
@@ -156,5 +156,25 @@ else
   # covered by the unit tests.
   echo 'SKIP: CREATE RULE is unsupported in this environment; the rewrite-rule negative control was not executed.' >&2
 fi
+
+echo '== Negative control 7: trigger on a descendant partition masks the tested table =='
+mutation_active=1
+psql_stdin <<'SQL' || fail 'could not create the leaf-partition trigger negative control'
+begin;
+create function public.rls_spect_block_leaf() returns trigger
+language plpgsql as $$
+begin
+  return null;
+end;
+$$;
+create trigger rls_spect_block_leaf
+before insert on public.events_p0
+for each row execute function public.rls_spect_block_leaf();
+commit;
+SQL
+run_tests 'negative-descendant-trigger' 'fail' 'or a descendant relation has an enabled user-defined trigger rls_spect_block_leaf'
+restore_db
+mutation_active=0
+run_tests 'restored-after-descendant-trigger' 'pass'
 
 echo 'All executed pgTAP negative controls failed for the intended reason and restored to a passing run.'

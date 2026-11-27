@@ -26,10 +26,20 @@ function advisoryProblem(via, index) {
   if (!Number.isInteger(via.source) || via.source < 0) {
     return `${label} has an invalid advisory source.`;
   }
-  for (const field of ['name', 'dependency', 'title', 'url', 'range']) {
-    if (typeof via[field] !== 'string') {
-      return `${label} has no ${field} string.`;
-    }
+  if (typeof via.name !== 'string') {
+    return `${label} has no name string.`;
+  }
+  if (typeof via.dependency !== 'string') {
+    return `${label} has no dependency string.`;
+  }
+  if (typeof via.title !== 'string') {
+    return `${label} has no title string.`;
+  }
+  if (typeof via.url !== 'string') {
+    return `${label} has no url string.`;
+  }
+  if (typeof via.range !== 'string') {
+    return `${label} has no range string.`;
   }
   if (!SEVERITIES.includes(via.severity)) {
     return `${label} has an unrecognised advisory severity.`;
@@ -93,16 +103,21 @@ export function validateAuditReport(value, { exitStatus } = {}) {
     return fail('metadata.vulnerabilities is missing or is not an object.');
   }
 
-  const parsed = {};
-  for (const severity of [...SEVERITIES, 'total']) {
-    const count = counts[severity];
+  const parsed = {
+    info: counts.info,
+    low: counts.low,
+    moderate: counts.moderate,
+    high: counts.high,
+    critical: counts.critical,
+    total: counts.total,
+  };
+  for (const [severity, count] of Object.entries(parsed)) {
     if (typeof count !== 'number' || !Number.isInteger(count) || count < 0) {
       return fail(`metadata.vulnerabilities.${severity} is not a non-negative integer.`);
     }
-    parsed[severity] = count;
   }
 
-  const severitySum = SEVERITIES.reduce((sum, severity) => sum + parsed[severity], 0);
+  const severitySum = parsed.info + parsed.low + parsed.moderate + parsed.high + parsed.critical;
   if (parsed.total !== severitySum) {
     return fail(
       `metadata.vulnerabilities.total (${parsed.total}) does not equal the severity sum (${severitySum}).`,
@@ -168,16 +183,27 @@ export function validateAuditReport(value, { exitStatus } = {}) {
     );
   }
 
-  const computed = Object.fromEntries(SEVERITIES.map((severity) => [severity, 0]));
+  const computed = { info: 0, low: 0, moderate: 0, high: 0, critical: 0 };
   for (const [, finding] of findings) {
-    computed[finding.severity] += 1;
+    if (finding.severity === 'info') computed.info += 1;
+    else if (finding.severity === 'low') computed.low += 1;
+    else if (finding.severity === 'moderate') computed.moderate += 1;
+    else if (finding.severity === 'high') computed.high += 1;
+    else computed.critical += 1;
   }
-  const mismatches = SEVERITIES.filter(
-    (severity) => computed[severity] !== parsed[severity],
-  ).map(
-    (severity) =>
-      `"${severity}" (metadata reports ${parsed[severity]}, details contain ${computed[severity]})`,
-  );
+  const comparisons = [
+    ['info', parsed.info, computed.info],
+    ['low', parsed.low, computed.low],
+    ['moderate', parsed.moderate, computed.moderate],
+    ['high', parsed.high, computed.high],
+    ['critical', parsed.critical, computed.critical],
+  ];
+  const mismatches = comparisons
+    .filter(([, reported, actual]) => reported !== actual)
+    .map(
+      ([severity, reported, actual]) =>
+        `"${severity}" (metadata reports ${reported}, details contain ${actual})`,
+    );
   if (mismatches.length > 0) {
     return fail(`severity-count mismatch for ${mismatches.join('; ')}.`);
   }
@@ -212,7 +238,13 @@ export function readAuditReport(file, exitStatus) {
 }
 
 function countLine(counts) {
-  return SEVERITIES.map((severity) => `${counts[severity]} ${severity}`).join(', ');
+  return [
+    `${counts.info} info`,
+    `${counts.low} low`,
+    `${counts.moderate} moderate`,
+    `${counts.high} high`,
+    `${counts.critical} critical`,
+  ].join(', ');
 }
 
 function findingLines(findings) {
@@ -244,18 +276,25 @@ function main(argv) {
   if (argv.length !== 4) {
     console.error(
       'Usage: node scripts/dependency-audit-summary.mjs ' +
-        '<audit-full.json> <full-exit-status> <audit-production.json> <production-exit-status>',
+        'audit-full.json full-exit-status audit-production.json production-exit-status',
     );
     return 2;
   }
 
-  const labels = ['Full dependency tree', 'Production dependencies only'];
-  const reports = [0, 2].map((index) => ({
-    label: labels[index / 2],
-    file: argv[index],
-    exitStatusText: argv[index + 1],
-    exitStatus: Number(argv[index + 1]),
-  }));
+  const reports = [
+    {
+      label: 'Full dependency tree',
+      file: argv[0],
+      exitStatusText: argv[1],
+      exitStatus: Number(argv[1]),
+    },
+    {
+      label: 'Production dependencies only',
+      file: argv[2],
+      exitStatusText: argv[3],
+      exitStatus: Number(argv[3]),
+    },
+  ];
 
   let allValid = true;
   const sections = reports.map(({ label, file, exitStatusText, exitStatus }) => {

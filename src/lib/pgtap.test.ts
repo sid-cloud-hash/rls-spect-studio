@@ -433,6 +433,63 @@ describe('pgTAP test pack generation', () => {
     expect(sql).not.toContain('drop table customer_data');
   });
 
+  it('chooses a collision-free dollar-quote delimiter for the preflight block', () => {
+    const tableName = 'probe$rls_preflight$';
+    const project = importedProject(
+      [
+        `CREATE TABLE public."${tableName}" (`,
+        '  id uuid PRIMARY KEY,',
+        '  owner_id uuid NOT NULL REFERENCES auth.users(id)',
+        ');',
+        `ALTER TABLE public."${tableName}" ENABLE ROW LEVEL SECURITY;`,
+        `CREATE POLICY probe_read_own ON public."${tableName}" FOR SELECT TO authenticated`,
+        '  USING (owner_id = auth.uid());',
+      ].join('\n'),
+    );
+    const scenarios = [
+      scenario({
+        table: `public.${tableName}`,
+        operation: 'SELECT',
+        identityId: 'user-a',
+        expected: 'allow',
+      }),
+    ];
+    const sql = packFor(scenarios, project).sqlFile?.contents ?? '';
+
+    expect(sql).toContain(`"public"."${tableName}"`);
+    const preflight = sql.indexOf('-- RLSpect preflight');
+    expect(preflight).toBeGreaterThan(-1);
+    const wrapper = /do (\$[A-Za-z_][A-Za-z0-9_]*\$)/.exec(sql.slice(preflight));
+    expect(wrapper).not.toBeNull();
+    const delimiter = wrapper?.[1] ?? '';
+    expect(delimiter).not.toBe('$rls_preflight$');
+
+    const opening = sql.indexOf(`do ${delimiter}`, preflight);
+    const closing = sql.indexOf(`${delimiter};`, opening + delimiter.length);
+    expect(opening).toBeGreaterThan(-1);
+    expect(closing).toBeGreaterThan(opening);
+    const body = sql.slice(opening + `do ${delimiter}`.length, closing);
+    expect(body).toContain('$rls_preflight$');
+    expect(body).not.toContain(delimiter);
+    expect(packFor(scenarios, project).sqlFile?.contents).toBe(sql);
+  });
+
+  it('preflights user-defined triggers on the table and descendant partitions', () => {
+    const sql = packFor([
+      scenario({ table, operation: 'SELECT', identityId: 'user-a', expected: 'allow' }),
+    ]).sqlFile?.contents ?? '';
+
+    expect(sql).toContain('with recursive descendants');
+    expect(sql).toContain('pg_catalog.pg_inherits');
+    expect(sql).toContain('join descendants');
+    expect(sql).toContain('v_trigger_relation');
+    expect(sql).toContain('not t.tgisinternal');
+    expect(sql).toContain("t.tgenabled <> 'D'");
+    expect(sql).toContain(
+      'or a descendant relation has an enabled user-defined trigger',
+    );
+  });
+
   it('checks the acting role privileges that a deny INSERT must not confuse with RLS', () => {
     const pack = packFor([
       scenario({ table, operation: 'INSERT', identityId: 'user-b', expected: 'deny' }),

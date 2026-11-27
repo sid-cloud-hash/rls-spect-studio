@@ -412,6 +412,35 @@ describe('persisted state validation and migration', () => {
     expect(normalized?.evidence?.[0].status).toBe('passed');
   });
 
+  it('downgrades a stored pass whose raw TAP has only a pg_prove test count', () => {
+    const rawTap = [
+      'TAP version 13',
+      '# target: local disposable stack',
+      `# test-pack-sha256: ${PACK_HASH}`,
+      'ok 1 - Scenario scenario-a: x',
+      'Files=1, Tests=1',
+      'Result: PASS',
+      'All tests successful.',
+    ].join('\n');
+    const parsed = parseTap(rawTap);
+    const record = passedEvidence({
+      plan: 1,
+      rawTap,
+      rawExcerpt: rawTap,
+      assertions: parsed.assertions.map((assertion) => ({
+        ...assertion,
+        scenarioId: 'scenario-a',
+        match: 'matched' as const,
+      })),
+    });
+
+    const normalized = normalizeState(stateWithEvidence([record]));
+    expect(normalized?.evidence?.[0].status).toBe('incomplete');
+    expect(
+      normalized?.evidence?.[0].warnings.some((warning) => /TAP plan|complete run/i.test(warning)),
+    ).toBe(true);
+  });
+
   it('downgrades a stored pass whose TAP plan exceeds the captured assertions', () => {
     const base = twoScenarioEvidence();
     const alteredRaw = TWO_SCENARIO_RAW_TAP.replace('1..2', '1..3');

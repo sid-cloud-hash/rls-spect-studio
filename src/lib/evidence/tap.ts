@@ -377,9 +377,14 @@ export function parseTap(text: string): ParsedTap {
     );
   }
 
-  // pg_prove's Tests= count is the closest thing to a plan in summary-only
-  // output; it is still not an assertion, so nothing can be marked passed.
-  if (!planSeen && summary.tests !== null) plan = summary.tests;
+  // pg_prove's Tests= count is summary metadata, never a TAP plan. Without an
+  // explicit "1..N" line the run stays incomplete even when every assertion
+  // passed and the summary count happens to agree.
+  if (!planSeen && summary.tests !== null) {
+    warnings.push(
+      `The pg_prove summary reports ${summary.tests} tests, but no explicit TAP plan was found. A summary count is metadata and cannot stand in for a plan, so the run is incomplete.`,
+    );
+  }
 
   const numbered = assertions.filter((assertion) => assertion.number !== null);
   if (assertions.length > 0 && numbered.length === 0) {

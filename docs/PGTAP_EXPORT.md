@@ -155,7 +155,9 @@ rollback;
 ## Runtime preflight
 
 Immediately after `select plan(n)` and before any fixture or assertion, the pack emits one
-`do $rls_preflight$` block per distinct table referenced by the assertions. It fails SQL
+dollar-quoted `do` block per distinct table referenced by the assertions. The delimiter is
+derived from the whole block body, so an imported identifier that contains the preferred
+`$rls_preflight$` tag cannot terminate the block. It fails SQL
 execution with `RLSpect preflight failed: …` when:
 
 - the relation does not exist in the expected schema;
@@ -165,8 +167,9 @@ execution with `RLSpect preflight failed: …` when:
 - role `authenticated` does not exist, is `rolsuper` or `rolbypassrls`, or effectively owns
   the table through `pg_has_role(..., 'MEMBER')` while `pg_class.relforcerowsecurity` is
   false;
-- the table has an enabled user-defined trigger (`pg_trigger.tgisinternal = false`,
-  `tgenabled <> 'D'`) or a user-defined rewrite rule in `pg_rewrite` other than `_RETURN`;
+- the table or any descendant partition has an enabled user-defined trigger
+  (`pg_trigger.tgisinternal = false`, `tgenabled <> 'D'`), found by recursively walking
+  `pg_inherits`, or a user-defined rewrite rule in `pg_rewrite` other than `_RETURN`;
   these behaviours are not modelled and could mask the tested operation;
 - a table with INSERT assertions is not reachable by the acting role: schema `USAGE`, column
   `INSERT` on every inserted column, and `USAGE` on any sequence that provides a default for

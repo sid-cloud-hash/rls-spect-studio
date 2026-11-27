@@ -114,7 +114,7 @@ Finished supabase db reset
 $ supabase test db
 supabase/tests/e2e-task-isolation-e2e-tasks_rls_test.sql .. ok
 All tests successful.
-Files=1, Tests=7
+Files=1, Tests=8
 Result: PASS
 ```
 
@@ -122,7 +122,7 @@ Result: PASS
 the per-assertion TAP detail:
 
 ```text
- 1..7
+ 1..8
  ok 1 - Scenario e2e-case-a: a permitted SELECT returns the fixture row.
  ok 2 - Scenario e2e-case-b: a denied SELECT reveals no fixture row.
  ok 3 - Scenario e2e-case-c: a permitted INSERT writes the owner row (owner_id = current user).
@@ -130,6 +130,7 @@ the per-assertion TAP detail:
  ok 5 - Scenario e2e-case-e: a permitted UPDATE affects the owner row.
  ok 6 - Scenario e2e-case-f: a denied UPDATE affects no rows.
  ok 7 - Scenario e2e-case-g: a denied DELETE affects no rows.
+ ok 8 - Scenario e2e-case-h: a permitted INSERT writes the owner row (owner_id = current user).
 ```
 
 Case D's `throws_ok` uses SQLSTATE `42501` **and** the exact message
@@ -137,11 +138,13 @@ Case D's `throws_ok` uses SQLSTATE `42501` **and** the exact message
 17.11 is the empirical check that those details are correct for the pinned stack; the previous
 `null` message, which would also accept a privilege error, is gone.
 
-The generated file also runs its `do $rls_preflight$` block between `select plan(7)` and the
-first fixture. It is not counted in the plan; it raises an exception and aborts the file when
-the table is missing, not an ordinary/partitioned table, has RLS disabled, is bypassable by or
-effectively owned by `authenticated` without forced RLS, has an enabled user-defined trigger
-or non-`_RETURN` rewrite rule, or the acting role lacks schema/column/sequence privileges
+The generated file also runs its dollar-quoted `do` preflight blocks between `select plan(8)`
+and the first fixture. The delimiter is chosen from the complete block body, so an imported
+identifier cannot terminate the block. The preflight is not counted in the plan; it raises an
+exception and aborts the file when the table is missing, not an ordinary/partitioned table,
+has RLS disabled, is bypassable by or effectively owned by `authenticated` without forced RLS,
+has an enabled user-defined trigger on the table or any descendant partition, has a
+non-`_RETURN` rewrite rule, or the acting role lacks schema/column/sequence privileges
 needed by an INSERT assertion.
 
 Catalog check on the same database: `pg_class.relrowsecurity = true` for `public.tasks` and four
@@ -149,7 +152,7 @@ policies (`tasks_select_own`, `tasks_insert_own`, `tasks_update_own`, `tasks_del
 
 ### Negative controls
 
-Six runtime controls are automated in `scripts/run-pgtap-negative-controls.sh`, which CI runs
+Seven runtime controls are automated in `scripts/run-pgtap-negative-controls.sh`, which CI runs
 after the positive suite. Before any mutation the script resolves `project_id`, the API/DB
 ports and the exact `supabase_db_<project_id>` container from `supabase/config.toml`, requires
 `RLSPECT_ALLOW_DISPOSABLE_RESET=1`, rejects linked or hosted targets, and confirms the
@@ -161,7 +164,9 @@ message. The database is then restored with `supabase db reset` and the suite mu
 A trap restores after an unexpected failure; if restoration itself fails, the script reports
 that clearly and still exits non-zero with the original failure.
 
-All six were run on 2026-11-17 against the pinned local stack (PostgreSQL 17.11, pgTAP 1.3.3):
+Controls 1–6 were run on 2026-11-17 against the pinned local stack (PostgreSQL 17.11, pgTAP
+1.3.3). Control 7 is added to the script for descendant-partition triggers and is executed by
+CI; it is not claimed here as a local run.
 
 | Control | Mutation | Intended diagnostic |
 | --- | --- | --- |
@@ -169,8 +174,9 @@ All six were run on 2026-11-17 against the pinned local stack (PostgreSQL 17.11,
 | 2 | `revoke insert on table public.tasks from authenticated` | `role authenticated lacks INSERT privilege on column public.tasks.id.` |
 | 3 | `alter role authenticated bypassrls` (as `supabase_admin`) | `role authenticated has SUPERUSER or BYPASSRLS and can bypass row level security on public.tasks.` |
 | 4 | `alter table public.tasks owner to authenticated` (as `supabase_admin`) | `role authenticated effectively owns public.tasks and row level security is not forced (relforcerowsecurity = false).` |
-| 5 | `before delete` trigger returning `null` | `public.tasks has an enabled user-defined trigger rls_spect_block_delete.` |
+| 5 | `before delete` trigger returning `null` | `public.tasks or a descendant relation has an enabled user-defined trigger rls_spect_block_delete on public.tasks.` |
 | 6 | `create rule … on delete to public.tasks do instead nothing` | `public.tasks has a user-defined rewrite rule rls_spect_block_delete.` |
+| 7 | `before insert` trigger returning `null` on leaf partition `public.events_p0` | `public.events or a descendant relation has an enabled user-defined trigger rls_spect_block_leaf on public.events_p0.` |
 
 Control 3 could not use the `postgres` role because the pinned stack protects `authenticated`
 as a reserved role; the local superuser `supabase_admin` performs the alteration. Control 6

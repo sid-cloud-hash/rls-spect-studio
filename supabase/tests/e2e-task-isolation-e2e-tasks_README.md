@@ -26,8 +26,10 @@
 
 ## Runtime preflight
 
-Before any fixture or assertion, the SQL runs one `do $rls_preflight$` block per table
-referenced by the assertions. It aborts the file with `RLSpect preflight failed: …` when the
+Before any fixture or assertion, the SQL runs one dollar-quoted `do` block per table
+referenced by the assertions. The delimiter is derived from the complete block body, so an
+imported identifier can never terminate the block. It aborts the file with
+`RLSpect preflight failed: …` when the
 table is missing from its schema, is not an ordinary or partitioned table, has row-level
 security disabled (read from `pg_class.relrowsecurity`), or — for tables with INSERT checks —
 when `authenticated` lacks schema `USAGE`, column `INSERT`, or a required sequence `USAGE`.
@@ -35,7 +37,8 @@ It also aborts when `authenticated` does not exist, is `SUPERUSER` or `BYPASSRLS
 effectively owns the table (including through role membership) without
 `relforcerowsecurity = true`. A table with an enabled user-defined trigger or a user-defined
 rewrite rule other than `_RETURN` is rejected before fixtures because those behaviors are not
-modelled and could mask row-level security results; internal triggers are ignored. The block
+modelled and could mask row-level security results; triggers are checked on the table and on
+every descendant partition, while internal triggers are ignored. The block
 is not a pgTAP assertion and does not change the plan. A failure means the database does not
 match the assumptions in this pack; fix the schema or grants rather than removing the
 preflight. The preflight checks these conditions but does not certify the whole RLS design,
@@ -46,9 +49,9 @@ and the target remains self-declared by the run output.
 - Project: E2E tasks (`proj-e2e-tasks`)
 - Suite: E2E task isolation (`suite-e2e-tasks`)
 - Inventory imported at: 2026-11-17T00:00:00.000Z
-- Source files: `20261117090000_tasks_e2e.sql`
-- Scenario IDs: `e2e-case-a`, `e2e-case-b`, `e2e-case-c`, `e2e-case-d`, `e2e-case-e`, `e2e-case-f`, `e2e-case-g`
-- Generated assertions: 7
+- Source files: `20261117090000_tasks_e2e.sql`, `20261117200000_events_partitioned_e2e.sql`
+- Scenario IDs: `e2e-case-a`, `e2e-case-b`, `e2e-case-c`, `e2e-case-d`, `e2e-case-e`, `e2e-case-f`, `e2e-case-g`, `e2e-case-h`
+- Generated assertions: 8
 
 ## Test identities
 
@@ -92,6 +95,7 @@ same ID is left untouched.
 | e2e-case-e | tasks | UPDATE | user-a | allow |
 | e2e-case-f | tasks | UPDATE | user-b | deny |
 | e2e-case-g | tasks | DELETE | user-b | deny |
+| e2e-case-h | events | INSERT | user-a | allow |
 
 ## Cannot generate safely
 

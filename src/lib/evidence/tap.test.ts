@@ -60,13 +60,31 @@ describe('TAP parsing', () => {
     expect(parsed.warnings.some((warning) => warning.includes('Bail out'))).toBe(true);
   });
 
-  it('reports summary-only pg_prove output without inventing assertions', () => {
+  it('reports summary-only pg_prove output without inventing assertions or a plan', () => {
     const parsed = parseTap('Files=1, Tests=7\nResult: PASS');
     expect(parsed.assertions).toHaveLength(0);
     expect(parsed.format).toBe('pg-prove');
-    expect(parsed.plan).toBe(7);
+    expect(parsed.plan).toBeNull();
+    expect(parsed.summary.tests).toBe(7);
     expect(parsed.summary.result).toBe('pass');
     expect(parsed.warnings.some((warning) => /incomplete/i.test(warning))).toBe(true);
+  });
+
+  it('keeps a pg_prove test count separate from an explicit TAP plan', () => {
+    const parsed = parseTap(
+      [
+        'ok 1 - Scenario scenario-a: x',
+        'ok 2 - Scenario scenario-b: y',
+        'Files=1, Tests=2',
+        'Result: PASS',
+        'All tests successful.',
+      ].join('\n'),
+    );
+
+    expect(parsed.plan).toBeNull();
+    expect(parsed.summary.tests).toBe(2);
+    expect(parsed.summary.result).toBe('pass');
+    expect(parsed.warnings.some((warning) => /explicit TAP plan/i.test(warning))).toBe(true);
   });
 
   it('rejects text that looks nothing like execution output', () => {

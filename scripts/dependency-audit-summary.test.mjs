@@ -43,7 +43,11 @@ function reportWith(entries) {
   const vulnerabilities = {};
   for (const [name, value] of Object.entries(entries)) {
     vulnerabilities[name] = { ...value, name };
-    counts[value.severity] += 1;
+    if (value.severity === 'info') counts.info += 1;
+    else if (value.severity === 'low') counts.low += 1;
+    else if (value.severity === 'moderate') counts.moderate += 1;
+    else if (value.severity === 'high') counts.high += 1;
+    else counts.critical += 1;
   }
   const total = Object.values(counts).reduce((sum, count) => sum + count, 0);
   return { auditReportVersion: 2, vulnerabilities, metadata: { vulnerabilities: { ...counts, total } } };
