@@ -3,10 +3,13 @@
 Status: local parsing and reporting only. RLSpect Studio imports execution output as
 text; it never runs the pack, connects to a database, or uploads the artifact.
 
-This document describes the evidence pipeline added in Phase 6 and hardened in Phase 6.1:
+This document describes the evidence pipeline added in Phase 6 and hardened through Phase 6.3:
 how pgTAP / pg_prove output and RLSpect JSON exports are parsed, matched to authored
-scenarios, bound to a generated pack, classified, stored, re-verified and reported. It is
-written to be read before trusting a "passed" badge.
+scenarios, bound to a generated pack, classified, stored, re-verified and reported. Phase 6.3
+removed the known false-pass paths: TAP integrity contradictions are typed issues, the JSON
+target can never override the embedded raw TAP, legacy JSON never passes, and stored passes
+are re-derived from their raw TAP when state loads. It is written to be read before trusting a
+"passed" badge.
 
 ## What "verified" means here
 
@@ -17,9 +20,9 @@ separate, deliberately modest claims:
 | Claim | What supports it | What it does not prove |
 | --- | --- | --- |
 | File integrity | SHA-256 recomputed from the exact imported bytes | Who produced the file, or that it was not altered before import |
-| Parsed test correctness | Fixed TAP rules and strict scenario-id matching | That the database actually behaved that way |
-| Self-declared execution target | The artifact's own `# target:` line | That execution really happened on a local disposable stack |
-| Parsed assertions passed | A complete, fully matched plan, a self-declared local target and an exact pack-hash match | Security of the database, untested tables or policies, or environment honesty |
+| Parsed test correctness | Fixed TAP rules, typed integrity issues and strict scenario-id matching | That the database actually behaved that way |
+| Self-declared execution target | The artifact's own `# target:` line, never the JSON environment field | That execution really happened on a local disposable stack |
+| Parsed assertions passed | A complete, fully matched plan with no integrity issue, a self-declared local target and an exact pack-hash match | Security of the database, untested tables or policies, or environment honesty |
 
 The UI uses the phrase **"Parsed assertions passed"**, not "verified secure" or
 "certified". The target is shown as **self-declared local** with the explicit note
@@ -38,7 +41,12 @@ A record can reach `passed` only when **all** of these hold:
    hash this browser computes from the generated SQL;
 5. the run is complete: plan present, assertion count equals the plan, no bails, skips,
    TODO unknowns, missing, unknown-id, ambiguous or unlisted assertions, and no duplicate
-   assertion numbers.
+   assertion numbers;
+6. the parser recorded no typed integrity issue (contradictory summaries, failed subtests, a
+   `Result: FAIL`, repeated or conflicting plans, summary/plan mismatches, mixed or
+   out-of-order numbering, conflicting target or pack headers, hosted hints, and similar);
+7. for a JSON re-import, the JSON carries a complete recorded pack identity — recorded pack
+   SHA-256, project id and suite id — and the recorded hash equals the recomputed pack hash.
 
 Any missing or mismatched condition degrades the record to `incomplete`; assertions are
 still parsed and shown, but the record is never presented as a pass. An artifact whose
@@ -83,17 +91,47 @@ assertion.
   so the declared value never replaces the recomputed hash. If present, a warning states
   that it was ignored for verification.
 - **Summary lines** — `Files=…, Tests=…`, `Result: pass|fail`, `All tests successful`,
-  `<file> .. ok|dubious`, `Failed X/Y subtests` are recognised for pg_prove output.
+  `<file> .. ok|dubious`, `Failed X/Y subtests` are recognised for pg_prove output. A later
+  success never outvotes an earlier `Result: FAIL`, a failed subtest or a dubious file.
 - **Ignored lines** — TAP version lines, timing, psql notices, DDL/DML echoes and similar
   are skipped; a count of unrecognised lines is reported as a warning.
 - **Garbage input** — a file with no assertion, plan or pg_prove summary produces an error
   and is classified `invalid`.
-- **Hosted hints** — any mention of `supabase.co`/`supabase.in` or `db.<ref>.supabase.` is
-  reported as a warning.
+- **Hosted hints** — any mention of `supabase.co`/`supabase.in` or `db.<ref>.supabase.` is a
+  typed integrity issue. Once seen, it cannot be cancelled by a later local target header;
+  the target stays `self-declared-hosted`.
 
-RLSpect JSON imports re-parse the embedded `rawTap`. If the embedded artifact hash does not
-match the embedded TAP, the record is `invalid`. A JSON record without `rawTap` cannot be
-re-verified and is forced `incomplete`.
+### Fail-closed integrity issues
+
+The parser returns `ParsedTap.integrity`: a typed list of `{ code, message }` entries, not
+strings to match. Any entry forces the record to `incomplete` and the deterministic
+classification happens after every line has been read, so no later line can repair an earlier
+contradiction. Codes:
+
+| Code | Trigger |
+| --- | --- |
+| `contradictory-summary` | Two `Files=…, Tests=…` summaries disagree, or a success summary is recorded after a failure |
+| `result-fail` | A `Result: FAIL` line |
+| `failed-subtests` | `Failed X/Y subtests` with a non-zero count |
+| `dubious-result` | `<file> .. dubious` |
+| `repeated-plan`, `conflicting-plan` | A second `1..N` plan line (identical or different) |
+| `summary-plan-mismatch` | The summary's test count differs from the plan count |
+| `assertion-number-duplicate`, `assertion-number-missing`, `assertion-number-out-of-range`, `assertion-number-out-of-order`, `assertion-number-mixed` | Assertion numbering problems |
+| `conflicting-target`, `conflicting-pack-hash` | Two metadata headers of the same kind declare different values (the first value wins) |
+| `hosted-target` | A hosted endpoint appears anywhere in the artifact |
+| `bail-out` | `Bail out! reason` |
+
+The parser keeps every parsed assertion; the integrity issue only blocks the pass status.
+
+RLSpect JSON imports re-parse the embedded `rawTap`; nothing else in the JSON is trusted
+for status, totals, assertions or environment. If the embedded artifact hash does not match
+the embedded TAP, the record is `invalid`. A JSON record without `rawTap` cannot be
+re-verified and is forced `incomplete`. The target is derived only from the raw TAP's own
+`# target:` header: a JSON `environment.targetClass` that disagrees with it (for example,
+"local" while the raw TAP carries a hosted endpoint) is a contradiction that forces
+`incomplete`, and the raw TAP is always the displayed value. Legacy JSON exports without a
+recorded pack SHA-256, project id and suite id still import for inspection, but they can
+never pass, even when the current selection would otherwise match.
 
 ## Assertion-to-scenario matching
 
@@ -128,6 +166,13 @@ pass.
      whose recorded pack hash or recorded pack identity conflicts with the current
      selection;
    - no self-declared local target (unstated or hosted);
+   - any typed TAP integrity issue: contradictory summaries, a failed subtest, a dubious
+     file, `Result: FAIL`, repeated or conflicting plans, a summary/plan count mismatch,
+     duplicate/missing/out-of-order/out-of-range/mixed numbering, a run whose assertions are
+     entirely unnumbered, conflicting target or pack-hash headers, a hosted hint or a bail
+     out;
+   - a JSON environment target that contradicts the raw TAP, or a JSON record without a
+     complete recorded pack identity (recorded pack SHA-256, project id and suite id);
    - a bail out, missing plan, fewer assertions than the plan declares, no authored
      scenarios to match;
    - unknown-id, ambiguous or unlisted assertions, missing scenarios, duplicate assertion
@@ -137,15 +182,36 @@ pass.
    `fail`. A single failure can never be presented as a pass, even when every other
    assertion agrees.
 4. **passed** — a bound, complete run: self-declared local target, selected project and
-   suite, generated pack, declared pack hash equal to the recomputed hash, plan present and
-   equal to the assertion count, zero failures, skips, unknowns, missing, unknown-id,
-   ambiguous or unlisted assertions, and no duplicate assertion numbers. A pass still only
+   suite, generated pack, declared pack hash equal to the recomputed hash, a positive plan
+   exactly equal to the assertion count, assertions numbered 1..plan in order without gaps,
+   every assertion passing, zero failures, skips, unknowns, missing, unknown-id, ambiguous
+   or unlisted assertions, no duplicate assertion numbers, no typed integrity issue, and —
+   for JSON — a complete recorded pack identity whose hash matches. A pass still only
    covers the assertions in this artifact.
 
-Older stored records are re-classified when state loads. A stored `passed` record that
-lacks a self-declared local target, a pack identity or a matching pack hash becomes
-`incomplete` with a "Reclassified as incomplete on load" warning. The scenario evidence is
-not rewritten.
+Older stored records are re-classified when state loads. A stored `passed` record is kept only
+when its stored raw TAP is complete and re-parses to the same plan, assertion count and
+assertion details, carries a self-declared local target, declares the matching pack hash and
+has a recorded pack identity. Ingestion and the loader share one completeness rule
+(`tapCompletenessProblem`): the plan must be a positive integer, the parsed assertion count
+must equal it exactly, and the assertion numbers must be the ordered sequence 1..plan. A
+stored pass whose raw TAP declares `1..3` while only two numbered assertions were captured is
+therefore downgraded even when the stored plan, totals and scenario records agree with the
+edited TAP. The recorded `packIdentity.projectId` must also match the `projectId` of the
+recorded suite, the suite id must identify that exact suite, and the scenarios used to
+reconstruct evidence are only those belonging to that suite and project. A stale, moved,
+missing or mismatched suite/project relationship cannot preserve a pass. The loader also
+re-derives scenario attribution from the raw TAP and the current authored inventory for that
+suite: every assertion must map to exactly one scenario, every authored scenario must have
+exactly one passing assertion, and stored scenario ids, match classifications, assertion
+results and record order/count must match the derived records exactly. Omitted, duplicated,
+reordered or reworded records, a wrong scenario id, a rewritten match classification, or a
+stored record whose raw TAP is missing or truncated all become `incomplete` with a
+"Reclassified as incomplete on load" warning that names the problem. Totals are recomputed
+from the raw TAP; an edited status, total or assertion list cannot survive a reload. The
+scenario evidence is not rewritten, and an `incomplete` record is never upgraded to `passed`
+on load. `localStorage` is local, editable storage — this revalidation catches inconsistency,
+not a determined editor, and is not tamper-proof storage.
 
 Totals report `total` (plan when present), `passed`, `failed`, `skipped`, `unknown` and
 `missing`. `unknown` counts assertions whose result could not be decided (a TODO
@@ -193,9 +259,11 @@ provenance for the selected project and suite: a pack generated for another proj
 suite is rejected even when its SQL hash happens to match. On JSON re-import, a recorded
 `pack.sha256` or a recorded `pack.identity` that names a different pack or a different
 project/suite also forces `incomplete`; conflicting metadata is never outvoted by another
-matching hash. Assertions from a different suite never borrow this binding: unknown
-scenario ids stay unmatched and force `incomplete`. Legacy JSON that omits the pack block
-still imports, but missing metadata never upgrades a record to `passed`.
+matching hash. Assertions from a different suite never borrow this binding: unknown scenario ids stay unmatched and force `incomplete`. Legacy JSON that omits the pack block
+still imports, but missing metadata never upgrades a record to `passed`. The generator also
+enforces scenario ownership: a scenario that belongs to another project or suite is excluded
+with the `foreign-scenario` code, is never emitted under the selected pack's provenance, and
+is not listed in the pack's `scenarioIds`.
 
 ### Hash re-verification
 
@@ -290,16 +358,28 @@ report to a verified report.
 The evidence tests live next to the code:
 
 - `src/lib/evidence/tap.test.ts` — parsing of complete TAP, directives, bail out,
-  summary-only, garbage, conflicting plans, malformed hashes and hosted hints.
+  summary-only, garbage, conflicting plans, malformed hashes and hosted hints, plus the
+  fail-closed integrity suite: a `Result: FAIL` that all later lines call passing, failed
+  subtests, dubious files, repeated/conflicting plans, summary/plan mismatches, six
+  numbering codes including entirely unnumbered assertions, first-wins target/hash headers
+  and a hosted hint that a later local header cannot cancel.
 - `src/lib/evidence/engine.test.ts` — passed/failed/missing/duplicate/unknown/unlisted
   runs, incomplete plans, skips and duplicate numbers; passing assertions with no target,
   a self-declared local target, a hosted target, a missing or mismatched pack hash, and no
   selected project or suite; artifact hash recomputation instead of a self-declared hash;
   JSON export/re-import round-trips, tampered JSON, conflicting recorded pack hashes and
-  identities, forged JSON status/totals, and older JSON exports; rejected inputs and the
-  assertion cap.
+  identities, forged JSON status/totals, older JSON exports, a JSON environment that
+  contradicts the raw TAP, JSON missing any part of the recorded pack identity, and
+  fail-closed ingestion of contradictory TAP; rejected inputs and the assertion cap.
 - `src/lib/demoState.test.ts` — validation and migration, interrupted-run recovery, and
-  reclassification of stored passes that predate target and pack binding.
+  load-time revalidation: a complete stored pass is preserved, while a stored pass with
+  edited derived fields, truncated or missing raw TAP, a removed/duplicated/reordered record,
+  an unknown scenario id, a rewritten match classification, edited totals or an older rule is
+  downgraded to `incomplete`; an incomplete record is never upgraded.
+- `src/lib/pgtap.test.ts` — generation shape, the runtime preflight (existence, relkind,
+  RLS, effective role/ownership, trigger/rewrite-rule and privilege checks that are not
+  pgTAP assertions), the exact denied-INSERT message, one preflight per table with quoted
+  identifiers, and exclusion of foreign scenarios.
 - `src/lib/insights.test.ts` — failure direction, missing/unknown/grouping insights and
   evidence immutability.
 - `src/lib/verifiedReport.test.ts` — report contents, escaping, invalid-evidence rejection,
@@ -311,6 +391,13 @@ The evidence tests live next to the code:
 
 - A hash is not proof of execution, authorship or environment honesty.
 - The target is a declaration by the artifact's author, not an authenticated fact.
+- `localStorage` is local and editable. Load-time revalidation catches stored records that
+  disagree with their raw TAP or the authored scenario inventory, but it is not tamper-proof
+  storage and it does not authenticate the author.
+- The pgTAP runtime preflight checks catalog conditions before fixtures, including whether
+  `authenticated` can bypass RLS, effectively owns the table, or would be masked by an
+  enabled user-defined trigger or non-`_RETURN` rewrite rule. It does not certify the policy's
+  intent, and it conservatively refuses trigger- or rule-based schemas.
 - One pack is not a database certification. Untested tables and policies remain untested.
 - Static pack-generation eligibility rules (see [PGTAP_EXPORT.md](PGTAP_EXPORT.md)) can
   exclude scenarios; excluded scenarios are not evidence of any kind. Anonymous checks are

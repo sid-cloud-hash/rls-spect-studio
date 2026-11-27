@@ -12,12 +12,38 @@ export interface TapSummary {
   failedSubtests: string | null;
 }
 
+export type TapIntegrityCode =
+  | 'result-fail'
+  | 'contradictory-summary'
+  | 'dubious-result'
+  | 'failed-subtests'
+  | 'repeated-plan'
+  | 'conflicting-plan'
+  | 'summary-plan-mismatch'
+  | 'assertion-number-unnumbered'
+  | 'assertion-number-duplicate'
+  | 'assertion-number-mixed'
+  | 'assertion-number-out-of-order'
+  | 'assertion-number-out-of-range'
+  | 'assertion-number-missing'
+  | 'conflicting-target'
+  | 'conflicting-pack-hash'
+  | 'hosted-target'
+  | 'bail-out';
+
+export interface TapIntegrityIssue {
+  code: TapIntegrityCode;
+  message: string;
+}
+
 export interface ParsedTap {
   format: EvidenceFormat;
   plan: number | null;
   assertions: EvidenceAssertion[];
   bailOut: string | null;
   summary: TapSummary;
+  integrity: TapIntegrityIssue[];
+  hostedHint: boolean;
   environment: {
     supabaseCliVersion: string | null;
     postgresVersion: string | null;
@@ -131,6 +157,7 @@ function parseDirective(
 export function parseTap(text: string): ParsedTap {
   const warnings: string[] = [];
   const errors: string[] = [];
+  const integrity: TapIntegrityIssue[] = [];
   const assertions: EvidenceAssertion[] = [];
   const environment: ParsedTap['environment'] = {
     supabaseCliVersion: null,
@@ -146,6 +173,25 @@ export function parseTap(text: string): ParsedTap {
     tests: null,
     result: null,
     failedSubtests: null,
+  };
+
+  const issue = (code: TapIntegrityCode, message: string) => {
+    integrity.push({ code, message });
+    warnings.push(message);
+  };
+
+  const recordSummaryResult = (next: 'pass' | 'fail') => {
+    if (summary.result === null) {
+      summary.result = next;
+      return;
+    }
+    if (summary.result === next) return;
+    // Pessimistic and sticky: a later PASS never erases an earlier FAIL.
+    if (next === 'fail') summary.result = 'fail';
+    issue(
+      'contradictory-summary',
+      'The artifact reports both passing and failing summaries. Contradictory summaries can never pass.',
+    );
   };
 
   let plan: number | null = null;
@@ -167,6 +213,7 @@ export function parseTap(text: string): ParsedTap {
     const bail = BAIL_RE.exec(line);
     if (bail) {
       bailOut = clean(bail[1], 300) || 'Bail out! (no reason given)';
+      issue('bail-out', `Bail out: ${bailOut}`);
       continue;
     }
 
@@ -175,11 +222,12 @@ export function parseTap(text: string): ParsedTap {
       sawTapLine = true;
       const declared = Number(planMatch[1]);
       if (planSeen && plan !== declared) {
-        warnings.push(
-          `Two conflicting plans were found (${plan} and ${declared}). The evidence is treated as incomplete.`,
+        issue(
+          'conflicting-plan',
+          `Two conflicting plans were found (${plan} and ${declared}). The evidence is incomplete.`,
         );
       } else if (planSeen) {
-        warnings.push('The plan appears more than once in the output.');
+        issue('repeated-plan', 'The plan appears more than once in the output.');
       }
       plan = declared;
       planSeen = true;
@@ -223,32 +271,55 @@ export function parseTap(text: string): ParsedTap {
     if (fileResult) {
       summary.files = summary.files ?? 0;
       const ok = fileResult[2].toLowerCase() === 'ok';
-      summary.result = ok ? (summary.result === 'fail' ? 'fail' : 'pass') : 'fail';
+      if (ok) {
+        recordSummaryResult('pass');
+      } else {
+        recordSummaryResult('fail');
+        issue(
+          'dubious-result',
+          'A test file reported a dubious (non-passing) result. It cannot be overridden by a later success summary.',
+        );
+      }
       continue;
     }
 
     const filesSummary = SUMMARY_FILES_RE.exec(line);
     if (filesSummary) {
+      const tests = Number(filesSummary[2]);
+      if (summary.tests !== null && summary.tests !== tests) {
+        issue(
+          'contradictory-summary',
+          `The pg_prove summary reports conflicting test counts (${summary.tests} and ${tests}).`,
+        );
+      }
       summary.files = Number(filesSummary[1]);
-      summary.tests = Number(filesSummary[2]);
+      summary.tests = tests;
       continue;
     }
 
     const resultSummary = SUMMARY_RESULT_RE.exec(line);
     if (resultSummary) {
-      summary.result = resultSummary[1].toLowerCase() as 'pass' | 'fail';
+      const result = resultSummary[1].toLowerCase() as 'pass' | 'fail';
+      recordSummaryResult(result);
+      if (result === 'fail') {
+        issue('result-fail', 'The pg_prove summary reports Result: FAIL.');
+      }
       continue;
     }
 
     const failedSubtests = FAILED_SUBTESTS_RE.exec(line);
     if (failedSubtests) {
       summary.failedSubtests = `${failedSubtests[1]}/${failedSubtests[2]}`;
-      summary.result = 'fail';
+      recordSummaryResult('fail');
+      issue(
+        'failed-subtests',
+        `The pg_prove summary reports failed ${summary.failedSubtests} subtests.`,
+      );
       continue;
     }
 
     if (/^All tests successful\.?$/i.test(line)) {
-      summary.result = 'pass';
+      recordSummaryResult('pass');
       continue;
     }
 
@@ -266,10 +337,28 @@ export function parseTap(text: string): ParsedTap {
       if (key) {
         const value = clean(meta[2], 200);
         if (key === 'declaredPackSha256' || key === 'declaredArtifactSha256') {
-          if (SHA256_RE.test(value)) environment[key] = value.toLowerCase();
-          else warnings.push(`Ignored a malformed ${meta[1].trim()} header (not a SHA-256 hex).`);
+          if (!SHA256_RE.test(value)) {
+            warnings.push(`Ignored a malformed ${meta[1].trim()} header (not a SHA-256 hex).`);
+          } else {
+            const normalized = value.toLowerCase();
+            if (environment[key] === null) {
+              environment[key] = normalized;
+            } else if (environment[key] !== normalized) {
+              issue(
+                'conflicting-pack-hash',
+                'The artifact declares conflicting pack or artifact SHA-256 headers. Conflicting declarations can never pass.',
+              );
+            }
+          }
         } else if (key === 'target') {
-          environment.target = value;
+          if (environment.target === null) {
+            environment.target = value;
+          } else if (environment.target !== value) {
+            issue(
+              'conflicting-target',
+              'The artifact declares conflicting execution targets. Conflicting target metadata can never pass.',
+            );
+          }
         } else {
           environment[key] = value;
         }
@@ -282,14 +371,69 @@ export function parseTap(text: string): ParsedTap {
   }
 
   if (summary.tests !== null && plan !== null && summary.tests !== plan) {
-    warnings.push(
+    issue(
+      'summary-plan-mismatch',
       `The pg_prove summary reports ${summary.tests} tests but the TAP plan declares ${plan}.`,
     );
   }
 
-  // pg_prove's Tests= count is the closest thing to a plan in summary-only
-  // output; it is still not an assertion, so nothing can be marked passed.
-  if (!planSeen && summary.tests !== null) plan = summary.tests;
+  // pg_prove's Tests= count is summary metadata, never a TAP plan. Without an
+  // explicit "1..N" line the run stays incomplete even when every assertion
+  // passed and the summary count happens to agree.
+  if (!planSeen && summary.tests !== null) {
+    warnings.push(
+      `The pg_prove summary reports ${summary.tests} tests, but no explicit TAP plan was found. A summary count is metadata and cannot stand in for a plan, so the run is incomplete.`,
+    );
+  }
+
+  const numbered = assertions.filter((assertion) => assertion.number !== null);
+  if (assertions.length > 0 && numbered.length === 0) {
+    issue(
+      'assertion-number-unnumbered',
+      'No assertion carries an explicit number. Unnumbered evidence can never pass.',
+    );
+  }
+  if (numbered.length > 0 && numbered.length !== assertions.length) {
+    issue(
+      'assertion-number-mixed',
+      'Some assertions are numbered and others are not. Assertion numbering is not trustworthy.',
+    );
+  }
+  if (assertions.length > 0 && numbered.length === assertions.length) {
+    const numbers = assertions.map((assertion) => assertion.number as number);
+    if (new Set(numbers).size !== numbers.length) {
+      issue(
+        'assertion-number-duplicate',
+        'Assertion numbers repeat. Assertion numbering is not trustworthy.',
+      );
+    }
+    if (plan !== null && numbers.some((number) => number < 1 || number > plan)) {
+      issue(
+        'assertion-number-out-of-range',
+        `An assertion number falls outside the plan of ${plan}. Assertion numbering is not trustworthy.`,
+      );
+    }
+    if (new Set(numbers).size === numbers.length) {
+      const ordered = numbers.every((number, index) => number === index + 1);
+      if (!ordered) {
+        const sorted = [...numbers].sort((a, b) => a - b);
+        const contiguous = sorted.every((number, index) => number === index + 1);
+        issue(
+          contiguous ? 'assertion-number-out-of-order' : 'assertion-number-missing',
+          contiguous
+            ? 'Assertion numbers are out of order. Assertion numbering is not trustworthy.'
+            : 'Assertion numbers skip values inside the plan. Assertion numbering is not trustworthy.',
+        );
+      }
+    }
+  }
+
+  if (hostedHint) {
+    issue(
+      'hosted-target',
+      'The artifact mentions a hosted Supabase endpoint. Evidence should come from a disposable local stack, and a local target header cannot override this hint.',
+    );
+  }
 
   const format: EvidenceFormat =
     assertions.length > 0 || planSeen ? 'tap' : summary.result !== null ? 'pg-prove' : 'tap';
@@ -310,17 +454,9 @@ export function parseTap(text: string): ParsedTap {
     warnings.push(`The plan declares ${plan} assertions but none were captured.`);
   }
 
-  if (hostedHint) {
-    warnings.push(
-      'The artifact mentions a hosted Supabase endpoint. Evidence should come from a disposable local stack.',
-    );
-  }
-
   if (ignoredLines > 0) {
     warnings.push(`${ignoredLines} unrecognised line${ignoredLines === 1 ? '' : 's'} were ignored.`);
   }
-
-  if (bailOut) warnings.push(`Bail out: ${bailOut}`);
 
   return {
     format,
@@ -328,6 +464,8 @@ export function parseTap(text: string): ParsedTap {
     assertions,
     bailOut,
     summary,
+    integrity,
+    hostedHint,
     environment,
     warnings,
     errors,
@@ -336,9 +474,33 @@ export function parseTap(text: string): ParsedTap {
 }
 
 export function targetClassFromText(parsed: ParsedTap): EvidenceTargetClass {
+  // A hosted endpoint hint is never overridden by a local target header.
+  if (parsed.hostedHint) return 'self-declared-hosted';
   if (parsed.environment.target) {
     const declared = targetClassFrom(parsed.environment.target);
     if (declared !== 'unstated') return declared;
   }
   return 'unstated';
+}
+
+/**
+ * Single definition of a complete, fully numbered TAP run: a positive plan
+ * that exactly equals the captured assertions, numbered 1..plan in order.
+ * Ingestion and persisted-pass revalidation both use it so their rules cannot
+ * drift apart.
+ */
+export function tapCompletenessProblem(parsed: ParsedTap): string | null {
+  if (parsed.plan === null) return 'the TAP plan is missing.';
+  if (!Number.isInteger(parsed.plan) || parsed.plan < 1) {
+    return 'the TAP plan is not a positive integer.';
+  }
+  if (parsed.assertions.length !== parsed.plan) {
+    return `the artifact contains ${parsed.assertions.length} assertion${
+      parsed.assertions.length === 1 ? '' : 's'
+    } but the TAP plan declares ${parsed.plan}.`;
+  }
+  if (parsed.assertions.some((assertion, index) => assertion.number !== index + 1)) {
+    return `assertion numbering is not the complete ordered sequence 1..${parsed.plan}.`;
+  }
+  return null;
 }

@@ -10,6 +10,7 @@
     "preview": "vite preview",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
+    "test:audit-summary": "node --test scripts/dependency-audit-summary.test.mjs",
     "test:e2e:generate": "vite-node scripts/generate-pgtap-e2e.mts"
   },
   "dependencies": {

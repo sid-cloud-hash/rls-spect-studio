@@ -50,7 +50,7 @@ No `eval`, `new Function`, shell invocation or SQL execution is used anywhere in
    warnings; the remainder of the file is never silently accepted.
 4. **Statement parsing** — a whitelist parser reads only supported DDL, recording a
    `SourceLocation { file, line, statement }` for every observation.
-5. **Normalization** — the result is an `ImportedInventory` (version 1) containing file metadata,
+5. **Normalization** — the result is an `ImportedInventory` (version 2) containing file metadata,
    tables, policy change events, a statement log (`kind`, `status`, `summary` — no statement
    text) and warnings.
 6. **Persistence** — the inventory becomes project metadata in the local store. Raw files are
@@ -65,8 +65,17 @@ Supported and inventoried:
     arrays such as `text[]` or `varchar(80)` are preserved).
   - Table-level constraints (`CONSTRAINT`, `PRIMARY KEY`, `UNIQUE`, `CHECK`, `FOREIGN KEY`,
     `EXCLUDE`, `LIKE`) are skipped for column extraction.
-- `ALTER TABLE [IF EXISTS] [ONLY] [schema.]name ENABLE ROW LEVEL SECURITY`
-- `ALTER TABLE [IF EXISTS] [ONLY] [schema.]name DISABLE ROW LEVEL SECURITY`
+- `ALTER TABLE [IF EXISTS] [ONLY] [schema.]name <action>[, <action> ...]` — each comma-separated
+  action is parsed independently; supported actions are:
+  - `ENABLE | DISABLE ROW LEVEL SECURITY`
+  - `ADD [COLUMN] [IF NOT EXISTS] column definition` (column metadata, inline primary key and
+    foreign key are captured by the same rules as `CREATE TABLE`)
+  - `ADD [CONSTRAINT name] PRIMARY KEY (...)`, `ADD [CONSTRAINT name] FOREIGN KEY (...) REFERENCES ...`
+  - `ALTER [COLUMN] column SET | DROP NOT NULL`, `ALTER [COLUMN] column SET | DROP DEFAULT`
+  - If **any** action in the list is unsupported (for example `DROP COLUMN`, `RENAME`, `TYPE`),
+    the whole statement is logged `unsupported` and the table is marked `columnsComplete: false`.
+    Earlier supported actions may still be recorded, but downstream fixture generation refuses
+    the table rather than guessing.
 - `CREATE POLICY name ON [schema.]table`
   `[AS PERMISSIVE|RESTRICTIVE]`
   `[FOR ALL|SELECT|INSERT|UPDATE|DELETE]`
@@ -94,8 +103,11 @@ Explicitly **unsupported** (each becomes a statement-log entry with status `unsu
   `ALTER TABLE ... FORCE / NO FORCE ROW LEVEL SECURITY`, `ALTER TABLE ... ENABLE/DISABLE TRIGGER`,
   `COMMENT ON`, `DROP TABLE`, `DROP SCHEMA`, data statements (`INSERT`/`UPDATE`/`DELETE`),
   `SET`, and any statement the whitelist does not recognise.
-- `ALTER TABLE` forms other than the two RLS toggles are reported as unsupported even when they
-  target an imported table, because guessing their effect would be unsafe.
+- `ALTER TABLE` actions outside the list above (`DROP COLUMN`, `RENAME`, `ALTER COLUMN TYPE`,
+  `OWNER`, `SET SCHEMA`, and similar) are reported as unsupported even when they target an
+  imported table, because guessing their effect would be unsafe. One unsupported action marks
+  the whole statement unsupported and the table's column metadata incomplete, so a genuine
+  RLS toggle in the same statement never hides the unmodelled change.
 - Function bodies inside dollar quotes are recognised as one statement but are not analysed.
 
 Malformed supported statements (missing closing parenthesis, unreadable name, empty column list)
@@ -182,7 +194,9 @@ created.
 
 - `src/lib/sqlImport.test.ts` covers: comments, quoted/dollar-quoted content, unterminated
   constructs, quoted schema/table/role names, multiple policies with locations, semicolons in
-  expressions, ALTER/RENAME/DROP history, disabled vs not-found, orphan policy tables, last
+  expressions, ALTER/RENAME/DROP history, combined `ALTER TABLE` action lists (RLS toggle plus
+  column changes parsed together, and a fail-closed result when one action is unsupported),
+  disabled vs not-found, orphan policy tables, last
   toggle wins, duplicate/incomplete warnings, unsupported and malformed statements, multi-file
   locations, truncation, every documented limit (including duplicate file names), coverage
   suggestions, and absence of raw statement text in the serialised inventory.

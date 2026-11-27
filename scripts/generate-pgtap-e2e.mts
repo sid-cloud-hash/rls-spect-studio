@@ -4,9 +4,15 @@ import { fileURLToPath } from 'node:url';
 import { buildE2eHarness, E2E_CASES } from '../src/lib/e2e/harness';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
-const fixtureName = '20261117090000_tasks_e2e.sql';
-const migrationPath = join(root, 'supabase', 'migrations', fixtureName);
-const { pack } = buildE2eHarness({ name: fixtureName, text: readFileSync(migrationPath, 'utf8') });
+const fixtureNames = [
+  '20261117090000_tasks_e2e.sql',
+  '20261117200000_events_partitioned_e2e.sql',
+];
+const fixtures = fixtureNames.map((name) => ({
+  name,
+  text: readFileSync(join(root, 'supabase', 'migrations', name), 'utf8'),
+}));
+const { pack } = buildE2eHarness(fixtures);
 
 if (pack.status !== 'generated' || !pack.sqlFile) {
   console.error('Generator produced no SQL for the harness fixture.');

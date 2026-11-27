@@ -22,6 +22,19 @@ const fixture = {
     'create policy tasks_delete_own on public.tasks for delete to authenticated',
     '  using (owner_id = auth.uid());',
     'grant select, insert, update, delete on table public.tasks to authenticated;',
+    'create table public.events (',
+    '  id uuid primary key,',
+    '  owner_id uuid not null references auth.users (id) on delete cascade,',
+    '  happened_at timestamptz not null',
+    ') partition by hash (id);',
+    'create table public.events_p0 partition of public.events',
+    '  for values with (modulus 1, remainder 0);',
+    'alter table public.events enable row level security;',
+    'create policy events_select_own on public.events for select to authenticated',
+    '  using (owner_id = auth.uid());',
+    'create policy events_insert_own on public.events for insert to authenticated',
+    '  with check (owner_id = auth.uid());',
+    'grant select, insert on table public.events to authenticated;',
   ].join('\n'),
 };
 
@@ -51,6 +64,6 @@ describe('pgTAP E2E harness', () => {
     expect(fixtureRows).toHaveLength(1);
     expect(fixtureRows[0]).toContain(`'${IDENTITY_UUIDS['user-a']}'`);
     expect(sql).not.toContain(OTHER_USER_UUID);
-    expect(sql).toContain('select plan(7);');
+    expect(sql).toContain(`select plan(${E2E_CASES.length});`);
   });
 });

@@ -10,6 +10,8 @@ import {
   PRIVILEGED_OBSERVATION_PROVENANCE,
 } from './engine';
 import { classifyResult } from './classify';
+import { matchAssertions } from './evidence/engine';
+import { parseTap, tapCompletenessProblem, targetClassFromText } from './evidence/tap';
 import type {
   DemoState,
   EvidenceAssertion,
@@ -21,6 +23,7 @@ import type {
   EvidenceScenarioStatus,
   EvidenceTargetClass,
   EvidenceTier,
+  EvidenceTotals,
   ExecutionEvidence,
   ExecutionStatus,
   ExpectedResult,
@@ -268,7 +271,194 @@ function normalizeRecord(value: unknown): EvidenceScenarioRecord | null {
   };
 }
 
-function normalizeEvidence(value: unknown): ExecutionEvidence | null {
+function assertionShape(assertion: EvidenceAssertion): string {
+  return [
+    assertion.number,
+    assertion.result,
+    assertion.description,
+    assertion.directive,
+    assertion.scenarioId,
+    assertion.match,
+    assertion.have,
+    assertion.want,
+  ].join('\u0000');
+}
+
+function recordShape(record: EvidenceScenarioRecord): string {
+  return [
+    record.scenarioId,
+    record.table,
+    record.operation,
+    record.identityId,
+    record.expected,
+    record.assertionNumber,
+    record.assertionResult,
+    record.match,
+    record.status,
+  ].join('\u0000');
+}
+
+interface StoredPassCheck {
+  problem: string | null;
+  totals: EvidenceTotals | null;
+}
+
+/**
+ * Re-verifies a stored pass against its complete raw TAP and the current
+ * authored scenario inventory. localStorage is local and editable, so derived
+ * fields are never trusted on their own.
+ */
+function storedPassProblem(input: {
+  rawTap: string | null;
+  rawComplete: boolean;
+  environment: EvidenceEnvironment;
+  packIdentity: ExecutionEvidence['packIdentity'];
+  testPackSha256: string | null;
+  declaredPackSha256: string | null;
+  plan: number | null;
+  assertions: EvidenceAssertion[];
+  records: EvidenceScenarioRecord[];
+  totals: EvidenceTotals | null;
+  suite: Suite | null;
+  scenarios: Scenario[];
+}): StoredPassCheck {
+  const fail = (problem: string): StoredPassCheck => ({ problem, totals: null });
+  if (!input.rawComplete || !input.rawTap) {
+    return fail('a parsed pass requires the complete raw TAP artifact to be stored.');
+  }
+  if (!input.packIdentity || !input.testPackSha256) {
+    return fail('a parsed pass requires recorded pack identity and a test-pack SHA-256.');
+  }
+  if (!input.suite) {
+    return fail(
+      'the authored suite and project recorded in this evidence no longer exist or no longer match.',
+    );
+  }
+  if (
+    input.environment.targetClass !== 'self-declared-local' ||
+    !input.declaredPackSha256 ||
+    input.testPackSha256 !== input.declaredPackSha256
+  ) {
+    return fail(
+      'a parsed pass requires a self-declared local target and a matching test-pack SHA-256.',
+    );
+  }
+  const parsed = parseTap(input.rawTap);
+  if (parsed.errors.length > 0) {
+    return fail('the stored raw TAP no longer parses as execution output.');
+  }
+  if (parsed.integrity.length > 0) {
+    return fail('the stored raw TAP still contains integrity issues.');
+  }
+  if (targetClassFromText(parsed) !== 'self-declared-local') {
+    return fail('the stored raw TAP does not declare a self-declared local target.');
+  }
+  if (parsed.environment.declaredPackSha256 !== input.declaredPackSha256) {
+    return fail('the raw TAP declares a different test-pack SHA-256.');
+  }
+  if (parsed.plan === null || parsed.plan !== input.plan) {
+    return fail('the stored plan does not match the raw TAP plan.');
+  }
+  const planProblem = tapCompletenessProblem(parsed);
+  if (planProblem) {
+    return fail(`the stored raw TAP is not a complete run: ${planProblem}`);
+  }
+  if (parsed.assertions.length !== input.assertions.length) {
+    return fail('the stored assertions do not match the raw TAP.');
+  }
+  if (parsed.assertions.some((assertion) => assertion.result !== 'pass')) {
+    return fail('the stored raw TAP contains non-passing assertions.');
+  }
+
+  // Re-derive scenario attribution from the artifact and the authored
+  // inventory, then require the stored projection to match exactly.
+  const matched = matchAssertions(parsed.assertions, input.scenarios);
+  if (
+    matched.assertions.some(
+      (assertion) => assertion.match !== 'matched' || assertion.scenarioId === null,
+    )
+  ) {
+    return fail('every assertion must map to exactly one authored scenario.');
+  }
+  if (
+    matched.records.length !== input.scenarios.length ||
+    matched.records.some(
+      (record) => record.status !== 'passed' || record.assertionNumber === null,
+    )
+  ) {
+    return fail('every authored scenario requires exactly one passing assertion.');
+  }
+  if (
+    matched.assertions.some(
+      (assertion, index) => assertionShape(assertion) !== assertionShape(input.assertions[index]),
+    )
+  ) {
+    return fail('the stored assertions do not match the raw TAP and authored scenarios.');
+  }
+  if (
+    matched.records.length !== input.records.length ||
+    matched.records.some(
+      (record, index) => recordShape(record) !== recordShape(input.records[index]),
+    )
+  ) {
+    return fail('the stored scenario records do not match the raw TAP and authored scenarios.');
+  }
+
+  const count = (result: EvidenceAssertionResult) =>
+    parsed.assertions.filter((assertion) => assertion.result === result).length;
+  const totals: EvidenceTotals = {
+    total: parsed.plan,
+    passed: count('pass'),
+    failed: count('fail'),
+    skipped: count('skip'),
+    unknown: count('unknown'),
+    missing: matched.missing,
+  };
+  if (input.totals === null) {
+    return fail('the stored totals are missing.');
+  }
+  if (recordShapeTotals(totals) !== recordShapeTotals(input.totals)) {
+    return fail('the stored totals disagree with the raw TAP.');
+  }
+  return { problem: null, totals };
+}
+
+function recordShapeTotals(totals: EvidenceTotals): string {
+  return [
+    totals.total,
+    totals.passed,
+    totals.failed,
+    totals.skipped,
+    totals.unknown,
+    totals.missing,
+  ].join('\u0000');
+}
+
+function claimedTotals(value: unknown): EvidenceTotals | null {
+  if (!isRecord(value)) return null;
+  const total = asNumber(value.total);
+  const passed = asNumber(value.passed);
+  const failed = asNumber(value.failed);
+  const skipped = asNumber(value.skipped);
+  const unknown = asNumber(value.unknown);
+  const missing = asNumber(value.missing);
+  if (
+    total === null ||
+    passed === null ||
+    failed === null ||
+    skipped === null ||
+    unknown === null ||
+    missing === null
+  ) {
+    return null;
+  }
+  return { total, passed, failed, skipped, unknown, missing };
+}
+
+function normalizeEvidence(
+  value: unknown,
+  inventory: { suites: Suite[]; scenarios: Scenario[] },
+): ExecutionEvidence | null {
   if (!isRecord(value) || !isString(value.id) || !isString(value.sourceFileName)) return null;
   if (!includes(EVIDENCE_FORMATS, value.format) || !includes(EXECUTION_STATUSES, value.status)) {
     return null;
@@ -309,13 +499,86 @@ function normalizeEvidence(value: unknown): ExecutionEvidence | null {
     Boolean(packIdentity) &&
     Boolean(testPackSha256) &&
     testPackSha256 === declaredPackSha256;
-  const status: ExecutionStatus =
-    value.status === 'passed' && !boundPass ? 'incomplete' : value.status;
+  const plan = asNumber(value.plan);
+  let totals: EvidenceTotals = {
+    total: plan ?? assertions.length,
+    passed: count('pass'),
+    failed: count('fail'),
+    skipped: count('skip'),
+    unknown: count('unknown'),
+    missing: records.filter((item) => item.status === 'missing').length,
+  };
+  const rawTapValue = isString(value.rawTap) ? value.rawTap.slice(0, 40000) : null;
+  const rawComplete = value.rawComplete === true;
   const warnings = asStringArray(value.warnings);
-  if (status !== value.status) {
-    warnings.push(
-      'Reclassified as incomplete on load: a parsed pass requires a self-declared local target and a matching test-pack SHA-256. This record was stored under the older rule.',
-    );
+  let status: ExecutionStatus = value.status;
+  if (value.status === 'passed') {
+    if (!boundPass) {
+      status = 'incomplete';
+      warnings.push(
+        'Reclassified as incomplete on load: a parsed pass requires a self-declared local target and a matching test-pack SHA-256. This record was stored under the older rule.',
+      );
+    } else {
+      const suite = packIdentity
+        ? inventory.suites.find(
+            (candidate) =>
+              candidate.id === packIdentity.suiteId &&
+              candidate.projectId === packIdentity.projectId,
+          ) ?? null
+        : null;
+      const check = storedPassProblem({
+        rawTap: rawTapValue,
+        rawComplete,
+        environment,
+        packIdentity,
+        testPackSha256,
+        declaredPackSha256,
+        plan,
+        assertions,
+        records,
+        totals: claimedTotals(value.totals),
+        suite,
+        scenarios: suite
+          ? inventory.scenarios.filter(
+              (scenario) =>
+                scenario.suiteId === suite.id && scenario.projectId === suite.projectId,
+            )
+          : [],
+      });
+      if (check.problem) {
+        status = 'incomplete';
+        warnings.push(`Reclassified as incomplete on load: ${check.problem}`);
+      } else if (check.totals) {
+        totals = check.totals;
+      }
+    }
+  } else if (rawComplete && rawTapValue && status !== 'invalid') {
+    const parsed = parseTap(rawTapValue);
+    if (
+      (parsed.plan !== null && plan !== null && parsed.plan !== plan) ||
+      parsed.assertions.length !== assertions.length
+    ) {
+      status = 'incomplete';
+      warnings.push(
+        'Reclassified as incomplete on load: the stored derived fields disagree with the stored raw TAP.',
+      );
+    }
+  }
+
+  // Raw TAP is authoritative for totals whenever it parses, even for records
+  // that were already downgraded.
+  if (rawComplete && rawTapValue && status !== 'invalid') {
+    const parsed = parseTap(rawTapValue);
+    if (parsed.errors.length === 0 && parsed.assertions.length > 0) {
+      totals = {
+        total: parsed.plan ?? parsed.assertions.length,
+        passed: parsed.assertions.filter((assertion) => assertion.result === 'pass').length,
+        failed: parsed.assertions.filter((assertion) => assertion.result === 'fail').length,
+        skipped: parsed.assertions.filter((assertion) => assertion.result === 'skip').length,
+        unknown: parsed.assertions.filter((assertion) => assertion.result === 'unknown').length,
+        missing: records.filter((record) => record.status === 'missing').length,
+      };
+    }
   }
 
   return {
@@ -330,23 +593,16 @@ function normalizeEvidence(value: unknown): ExecutionEvidence | null {
     packIdentity,
     environment,
     executedAt: isString(value.executedAt) ? value.executedAt.slice(0, 60) : null,
-    plan: asNumber(value.plan),
+    plan,
     assertions,
     records,
-    totals: {
-      total: asNumber(value.plan) ?? assertions.length,
-      passed: count('pass'),
-      failed: count('fail'),
-      skipped: count('skip'),
-      unknown: count('unknown'),
-      missing: records.filter((item) => item.status === 'missing').length,
-    },
+    totals,
     status,
     warnings,
     errors: asStringArray(value.errors),
     rawExcerpt: asString(value.rawExcerpt).slice(0, 8000),
-    rawTap: isString(value.rawTap) ? value.rawTap.slice(0, 40000) : null,
-    rawComplete: value.rawComplete === true,
+    rawTap: rawTapValue,
+    rawComplete,
   };
 }
 
@@ -435,7 +691,7 @@ export function normalizeState(value: unknown): DemoState | null {
 
   const evidence = Array.isArray(value.evidence)
     ? value.evidence
-        .map(normalizeEvidence)
+        .map((item) => normalizeEvidence(item, { suites, scenarios: recoveredScenarios }))
         .filter((item): item is ExecutionEvidence => item !== null)
     : [];
 

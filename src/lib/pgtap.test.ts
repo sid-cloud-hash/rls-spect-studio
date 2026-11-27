@@ -349,6 +349,216 @@ describe('pgTAP test pack generation', () => {
     expect(pack.excluded[0].code).toBe('delete-allow-unsupported');
   });
 
+  it('preflights table existence, table type and RLS before fixtures', () => {
+    const scenarios = [
+      scenario({ table, operation: 'SELECT', identityId: 'user-a', expected: 'allow' }),
+      scenario({ table, operation: 'SELECT', identityId: 'user-b', expected: 'deny' }),
+      scenario({ table, operation: 'INSERT', identityId: 'user-a', expected: 'allow' }),
+      scenario({ table, operation: 'INSERT', identityId: 'user-b', expected: 'deny' }),
+    ];
+
+    const pack = packFor(scenarios);
+    const sql = pack.sqlFile?.contents ?? '';
+
+    expect(pack.assertions).toBe(4);
+    expect(sql).toContain('select plan(4);');
+    expect(sql).toContain('pg_catalog.pg_class');
+    expect(sql).toContain('pg_catalog.pg_namespace');
+    expect(sql).toContain('relrowsecurity');
+    expect(sql).toContain('relforcerowsecurity');
+    expect(sql).toContain('pg_catalog.pg_roles');
+    expect(sql).toContain("rolname = 'authenticated'");
+    expect(sql).toContain('rolsuper');
+    expect(sql).toContain('rolbypassrls');
+    expect(sql).toContain('pg_has_role');
+    expect(sql).toContain('effectively owns');
+    expect(sql).toContain('row level security is not forced');
+    expect(sql).toContain('SUPERUSER or BYPASSRLS');
+    expect(sql).toContain('pg_catalog.pg_trigger');
+    expect(sql).toContain('tgisinternal');
+    expect(sql).toContain('tgenabled');
+    expect(sql).toContain('user-defined trigger');
+    expect(sql).toContain('pg_catalog.pg_rewrite');
+    expect(sql).toContain('rewrite rule');
+    expect(sql).toContain("relkind");
+    expect(sql).toContain('raise exception');
+    expect(sql).toContain('row level security is disabled');
+    expect(sql).toContain("c.relname = 'tasks'");
+    expect(sql).toContain("n.nspname = 'public'");
+
+    const preflight = sql.indexOf('RLSpect preflight');
+    const plan = sql.indexOf('select plan(4);');
+    const fixtures = sql.indexOf('insert into auth.users');
+    expect(preflight).toBeGreaterThan(-1);
+    expect(preflight).toBeGreaterThan(plan);
+    expect(fixtures).toBeGreaterThan(preflight);
+    expect(sql.slice(preflight, fixtures)).not.toContain('select ok(');
+    expect(sql.slice(preflight, fixtures)).not.toContain('select is(');
+  });
+
+  it('emits one preflight per distinct table and quotes unsafe names', () => {
+    const project = importedProject(
+      [
+        'CREATE TABLE public."odd""table" (',
+        '  id uuid PRIMARY KEY,',
+        '  owner_id uuid NOT NULL REFERENCES auth.users(id)',
+        ');',
+        'ALTER TABLE public."odd""table" ENABLE ROW LEVEL SECURITY;',
+        'CREATE POLICY odd_read_own ON public."odd""table" FOR SELECT TO authenticated',
+        '  USING (owner_id = auth.uid());',
+        'CREATE TABLE public.second (',
+        '  id uuid PRIMARY KEY,',
+        '  owner_id uuid NOT NULL REFERENCES auth.users(id)',
+        ');',
+        'ALTER TABLE public.second ENABLE ROW LEVEL SECURITY;',
+        'CREATE POLICY second_read_own ON public.second FOR SELECT TO authenticated',
+        '  USING (owner_id = auth.uid());',
+      ].join('\n'),
+    );
+
+    const pack = packFor(
+      [
+        scenario({ table: 'public.odd"table', operation: 'SELECT', identityId: 'user-a', expected: 'allow' }),
+        scenario({ table: 'public.odd"table', operation: 'SELECT', identityId: 'user-b', expected: 'deny' }),
+        scenario({ table: 'public.second', operation: 'SELECT', identityId: 'user-a', expected: 'allow' }),
+      ],
+      project,
+    );
+    const sql = pack.sqlFile?.contents ?? '';
+
+    expect(pack.generated).toHaveLength(3);
+    expect(sql.match(/do \$rls_preflight\$/g)?.length).toBe(2);
+    expect(sql).toContain(`c.relname = 'odd"table'`);
+    expect(sql).toContain(`c.relname = 'second'`);
+    expect(sql).not.toContain('drop table customer_data');
+  });
+
+  it('chooses a collision-free dollar-quote delimiter for the preflight block', () => {
+    const tableName = 'probe$rls_preflight$';
+    const project = importedProject(
+      [
+        `CREATE TABLE public."${tableName}" (`,
+        '  id uuid PRIMARY KEY,',
+        '  owner_id uuid NOT NULL REFERENCES auth.users(id)',
+        ');',
+        `ALTER TABLE public."${tableName}" ENABLE ROW LEVEL SECURITY;`,
+        `CREATE POLICY probe_read_own ON public."${tableName}" FOR SELECT TO authenticated`,
+        '  USING (owner_id = auth.uid());',
+      ].join('\n'),
+    );
+    const scenarios = [
+      scenario({
+        table: `public.${tableName}`,
+        operation: 'SELECT',
+        identityId: 'user-a',
+        expected: 'allow',
+      }),
+    ];
+    const sql = packFor(scenarios, project).sqlFile?.contents ?? '';
+
+    expect(sql).toContain(`"public"."${tableName}"`);
+    const preflight = sql.indexOf('-- RLSpect preflight');
+    expect(preflight).toBeGreaterThan(-1);
+    const wrapper = /do (\$[A-Za-z_][A-Za-z0-9_]*\$)/.exec(sql.slice(preflight));
+    expect(wrapper).not.toBeNull();
+    const delimiter = wrapper?.[1] ?? '';
+    expect(delimiter).not.toBe('$rls_preflight$');
+
+    const opening = sql.indexOf(`do ${delimiter}`, preflight);
+    const closing = sql.indexOf(`${delimiter};`, opening + delimiter.length);
+    expect(opening).toBeGreaterThan(-1);
+    expect(closing).toBeGreaterThan(opening);
+    const body = sql.slice(opening + `do ${delimiter}`.length, closing);
+    expect(body).toContain('$rls_preflight$');
+    expect(body).not.toContain(delimiter);
+    expect(packFor(scenarios, project).sqlFile?.contents).toBe(sql);
+  });
+
+  it('preflights user-defined triggers on the table and descendant partitions', () => {
+    const sql = packFor([
+      scenario({ table, operation: 'SELECT', identityId: 'user-a', expected: 'allow' }),
+    ]).sqlFile?.contents ?? '';
+
+    expect(sql).toContain('with recursive descendants');
+    expect(sql).toContain('pg_catalog.pg_inherits');
+    expect(sql).toContain('join descendants');
+    expect(sql).toContain('v_trigger_relation');
+    expect(sql).toContain('not t.tgisinternal');
+    expect(sql).toContain("t.tgenabled <> 'D'");
+    expect(sql).toContain(
+      'or a descendant relation has an enabled user-defined trigger',
+    );
+  });
+
+  it('checks the acting role privileges that a deny INSERT must not confuse with RLS', () => {
+    const pack = packFor([
+      scenario({ table, operation: 'INSERT', identityId: 'user-b', expected: 'deny' }),
+    ]);
+    const sql = pack.sqlFile?.contents ?? '';
+
+    expect(sql).toContain('has_schema_privilege(');
+    expect(sql).toContain('has_column_privilege(');
+    expect(sql).toContain("'INSERT'");
+    expect(sql).toContain("'owner_id'");
+    expect(sql).toContain("'title'");
+    expect(sql).toContain('has_sequence_privilege(');
+    expect(sql).toContain('permission denied for table');
+
+    const preflight = sql.indexOf('RLSpect preflight');
+    const fixtures = sql.indexOf('insert into auth.users');
+    expect(preflight).toBeGreaterThan(-1);
+    expect(preflight).toBeLessThan(fixtures);
+  });
+
+  it('matches a denied INSERT on the exact row-level security WITH CHECK error', () => {
+    const assertion = packFor([
+      scenario({ table, operation: 'INSERT', identityId: 'user-b', expected: 'deny' }),
+    ]).generated[0]?.assertion;
+
+    expect(assertion).toContain('throws_ok(');
+    expect(assertion).toContain("'42501'");
+    expect(assertion).toContain(
+      `'new row violates row-level security policy for table "tasks"'`,
+    );
+    expect(assertion).not.toContain('null,');
+  });
+
+  it('excludes scenarios that belong to another project or suite', () => {
+    const own = scenario({
+      table,
+      operation: 'SELECT',
+      identityId: 'user-a',
+      expected: 'allow',
+    });
+    const foreignProject = scenario({
+      table,
+      operation: 'SELECT',
+      identityId: 'user-b',
+      expected: 'deny',
+      projectId: 'proj-other',
+    });
+    const foreignSuite = scenario({
+      table,
+      operation: 'SELECT',
+      identityId: 'user-b',
+      expected: 'deny',
+      suiteId: 'suite-other',
+    });
+
+    const pack = packFor([own, foreignProject, foreignSuite]);
+    const sql = pack.sqlFile?.contents ?? '';
+
+    expect(pack.generated.map((item) => item.scenarioId)).toEqual([own.id]);
+    expect(pack.assertions).toBe(1);
+    expect(pack.excluded.map((item) => item.code)).toEqual([
+      'foreign-scenario',
+      'foreign-scenario',
+    ]);
+    expect(pack.provenance.scenarioIds).toEqual([own.id]);
+    expect(sql).not.toContain(foreignProject.id);
+    expect(sql).not.toContain(foreignSuite.id);
+  });
+
   it('is deterministic and ships no secrets or database URLs', () => {
     const scenarios = [
       scenario({ table, operation: 'SELECT', identityId: 'user-a', expected: 'allow' }),

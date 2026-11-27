@@ -548,32 +548,29 @@ export function parseMigrationFiles(files: MigrationFileInput[]): ParseMigration
       return;
     }
     const rest = tokens.slice(qualified.next);
-    const enableIndex = rest.findIndex(
-      (token, offset) =>
-        (isWord(token, 'ENABLE') || isWord(token, 'DISABLE')) &&
-        isWord(rest[offset + 1], 'ROW') &&
-        isWord(rest[offset + 2], 'LEVEL') &&
-        isWord(rest[offset + 3], 'SECURITY'),
-    );
     const location = locationOf(statement);
     const table = ensureTable(qualified.schema, qualified.name, location);
-    if (enableIndex !== -1) {
-      const state: ImportedRlsState = isWord(rest[enableIndex], 'ENABLE') ? 'enabled' : 'disabled';
-      table.rls = state;
-      table.rlsLocations.push(location);
-      record(
-        statement,
-        'ALTER TABLE',
-        'parsed',
-        `ROW LEVEL SECURITY ${state.toUpperCase()} on ${table.displayName}.`,
-      );
-      return;
-    }
 
     let supported = true;
     const notes: string[] = [];
     for (const action of splitTopLevelTokens(rest)) {
       const first = action[0];
+      if (
+        (isWord(first, 'ENABLE') || isWord(first, 'DISABLE')) &&
+        isWord(action[1], 'ROW') &&
+        isWord(action[2], 'LEVEL') &&
+        isWord(action[3], 'SECURITY')
+      ) {
+        if (action.length !== 4) {
+          supported = false;
+          continue;
+        }
+        const state: ImportedRlsState = isWord(first, 'ENABLE') ? 'enabled' : 'disabled';
+        table.rls = state;
+        table.rlsLocations.push(location);
+        notes.push(`row level security ${state}`);
+        continue;
+      }
       if (isWord(first, 'ADD')) {
         let index = 1;
         if (isWord(action[index], 'COLUMN')) index += 1;

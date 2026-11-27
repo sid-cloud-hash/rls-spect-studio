@@ -41,3 +41,55 @@ jobs:
 
       - name: Build
         run: npm run build
+
+  audit:
+    name: Dependency audit (report only)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+
+      - name: Install from lockfile
+        run: npm ci
+
+      - name: Test audit report validation
+        run: npm run test:audit-summary
+
+      - name: Run and validate npm audits
+        run: |
+          set -o pipefail
+          mkdir -p audit-output
+          set +e
+          npm audit --json > audit-output/audit-full.json
+          full_status=$?
+          npm audit --omit=dev --json > audit-output/audit-production.json
+          production_status=$?
+          set -e
+          printf 'full_audit_exit=%s\nproduction_audit_exit=%s\n' \
+            "$full_status" "$production_status" | tee audit-output/exits.txt
+          # Exit status 1 means findings, which are report-only. The summary
+          # script validates each report against its exit status and fails on
+          # unreadable, malformed or internally contradictory reports, so an
+          # unknown outcome can never be presented as a clean scan.
+          status=0
+          node scripts/dependency-audit-summary.mjs \
+            audit-output/audit-full.json "$full_status" \
+            audit-output/audit-production.json "$production_status" \
+            | tee audit-output/summary.txt || status=$?
+          cat audit-output/summary.txt >> "$GITHUB_STEP_SUMMARY"
+          exit $status
+
+      - name: Upload dependency audit reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: dependency-audit
+          path: audit-output/
+          if-no-files-found: warn
