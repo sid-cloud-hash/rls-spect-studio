@@ -40,7 +40,7 @@ function finding(severity, overrides = {}) {
 
 function reportWith(entries) {
   const counts = { info: 0, low: 0, moderate: 0, high: 0, critical: 0 };
-  const vulnerabilities = {};
+  const vulnerabilities = Object.create(null);
   for (const [name, value] of Object.entries(entries)) {
     vulnerabilities[name] = { ...value, name };
     if (value.severity === 'info') counts.info += 1;
@@ -67,6 +67,20 @@ test('accepts a report with findings and exit status 1', () => {
   assert.equal(result.counts.total, 1);
   assert.equal(result.counts.moderate, 1);
   assert.deepEqual(result.findings.map(([name]) => name), ['example']);
+});
+
+test('preserves special object keys in generated audit fixtures', () => {
+  const entries = Object.fromEntries([
+    ['__proto__', finding('high')],
+    ['constructor', finding('low')],
+  ]);
+  const report = JSON.parse(JSON.stringify(reportWith(entries)));
+  const result = validateAuditReport(report, { exitStatus: 1 });
+
+  assert.equal(result.ok, true, result.problem);
+  assert.deepEqual(result.findings.map(([name]) => name), ['__proto__', 'constructor']);
+  assert.equal(result.counts.high, 1);
+  assert.equal(result.counts.low, 1);
 });
 
 test('rejects an npm registry error object instead of reporting zero findings', () => {
