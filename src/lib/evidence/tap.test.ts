@@ -97,4 +97,29 @@ describe('TAP parsing', () => {
     const parsed = parseTap('# target: local disposable stack\n1..1\nok 1 - Scenario scenario-a: x');
     expect(targetClassFromText(parsed)).toBe('self-declared-local');
   });
+
+  it('checks hosted terms first and anchors local terms', () => {
+    const classify = (target: string) =>
+      targetClassFromText(parseTap(`# target: ${target}\n1..1\nok 1 - Scenario scenario-a: x`));
+    expect(classify('remote prod db.localhost')).toBe('self-declared-hosted');
+    expect(classify('local but production replica')).toBe('self-declared-hosted');
+    expect(classify('postgresql://postgres@127.0.0.1:54322/postgres')).toBe('self-declared-local');
+    expect(classify('localhost.attacker.example')).toBe('unstated');
+    expect(classify('reproducible staging')).toBe('unstated');
+  });
+
+  it('parses directives in linear time on pathological whitespace', () => {
+    const padding = ' '.repeat(200_000);
+    const lines = [
+      `ok 1 - Scenario scenario-a: x${padding}y`,
+      `ok 2 - Scenario scenario-b: x${padding}# nope`,
+      `ok 3 - Scenario scenario-c: x${padding}#${padding}SKIP later`,
+      `bail out!${padding}x\u2028y`,
+    ];
+    const started = performance.now();
+    const parsed = parseTap(['1..3', ...lines].join('\n'));
+    expect(performance.now() - started).toBeLessThan(500);
+    expect(parsed.assertions.map((assertion) => assertion.directive)).toEqual([null, null, 'skip']);
+    expect(parsed.assertions[2].description).toBe('Scenario scenario-c: x (later)');
+  });
 });

@@ -127,6 +127,7 @@ interface MutableTable {
   foreignKeys: ImportedForeignKey[];
   rls: ImportedRlsState;
   rlsLocations: SourceLocation[];
+  forced: boolean;
   definedInFiles: boolean;
   policies: Map<string, ImportedPolicy>;
   locations: SourceLocation[];
@@ -399,6 +400,7 @@ export function parseMigrationFiles(files: MigrationFileInput[]): ParseMigration
         foreignKeys: [],
         rls: 'not-found',
         rlsLocations: [],
+        forced: false,
         definedInFiles: false,
         policies: new Map(),
         locations: [],
@@ -548,32 +550,39 @@ export function parseMigrationFiles(files: MigrationFileInput[]): ParseMigration
       return;
     }
     const rest = tokens.slice(qualified.next);
-    const enableIndex = rest.findIndex(
-      (token, offset) =>
-        (isWord(token, 'ENABLE') || isWord(token, 'DISABLE')) &&
-        isWord(rest[offset + 1], 'ROW') &&
-        isWord(rest[offset + 2], 'LEVEL') &&
-        isWord(rest[offset + 3], 'SECURITY'),
-    );
     const location = locationOf(statement);
     const table = ensureTable(qualified.schema, qualified.name, location);
-    if (enableIndex !== -1) {
-      const state: ImportedRlsState = isWord(rest[enableIndex], 'ENABLE') ? 'enabled' : 'disabled';
-      table.rls = state;
-      table.rlsLocations.push(location);
-      record(
-        statement,
-        'ALTER TABLE',
-        'parsed',
-        `ROW LEVEL SECURITY ${state.toUpperCase()} on ${table.displayName}.`,
-      );
-      return;
-    }
 
     let supported = true;
     const notes: string[] = [];
+    const isRowLevelSecurity = (action: SqlToken[], index: number) =>
+      action.length === index + 3 &&
+      isWord(action[index], 'ROW') &&
+      isWord(action[index + 1], 'LEVEL') &&
+      isWord(action[index + 2], 'SECURITY');
     for (const action of splitTopLevelTokens(rest)) {
       const first = action[0];
+      if ((isWord(first, 'ENABLE') || isWord(first, 'DISABLE')) && isRowLevelSecurity(action, 1)) {
+        const state: ImportedRlsState = isWord(first, 'ENABLE') ? 'enabled' : 'disabled';
+        table.rls = state;
+        if (!table.rlsLocations.includes(location)) table.rlsLocations.push(location);
+        notes.push(`ROW LEVEL SECURITY ${state.toUpperCase()}`);
+        continue;
+      }
+      if (isWord(first, 'FORCE') && isRowLevelSecurity(action, 1)) {
+        table.forced = true;
+        notes.push('ROW LEVEL SECURITY FORCED');
+        continue;
+      }
+      if (isWord(first, 'NO') && isWord(action[1], 'FORCE') && isRowLevelSecurity(action, 2)) {
+        table.forced = false;
+        notes.push('ROW LEVEL SECURITY NO FORCE');
+        continue;
+      }
+      if (isWord(first, 'OWNER') && isWord(action[1], 'TO') && action.length === 3) {
+        notes.push('owner changed (no column or policy effect)');
+        continue;
+      }
       if (isWord(first, 'ADD')) {
         let index = 1;
         if (isWord(action[index], 'COLUMN')) index += 1;
@@ -1042,6 +1051,75 @@ export function parseMigrationFiles(files: MigrationFileInput[]): ParseMigration
     );
   };
 
+  const parseDropTable = (statement: SqlStatement, tokens: SqlToken[]) => {
+    let index = 2;
+    let ifExists = false;
+    if (isWord(tokens[index], 'IF') && isWord(tokens[index + 1], 'EXISTS')) {
+      ifExists = true;
+      index += 2;
+    }
+    const location = locationOf(statement);
+    const notes: string[] = [];
+    let needsReview = false;
+    for (;;) {
+      const qualified = readQualifiedName(tokens, index);
+      if (!qualified) {
+        needsReview = true;
+        break;
+      }
+      const key = tableKey(qualified.schema, qualified.name);
+      const label = displayNameFor(qualified.schema, qualified.name);
+      const table = tables.get(key);
+      if (table) {
+        tables.delete(key);
+        for (const policy of table.policies.values()) {
+          policyEvents.push({
+            action: 'dropped',
+            policyName: policy.name,
+            schema: table.schema,
+            table: table.name,
+            location,
+            note: `Dropped with DROP TABLE ${label} in the supplied files.`,
+          });
+        }
+        notes.push(`${label} dropped with ${table.policies.size} ${table.policies.size === 1 ? 'policy' : 'policies'}`);
+      } else if (ifExists) {
+        notes.push(`${label} had no matching table in the supplied files`);
+      } else {
+        needsReview = true;
+        notes.push(`${label} was not found in the supplied files`);
+        warnings.push(
+          `${statement.file}:${statement.line}: DROP TABLE ${label} targets a table not present in the supplied files (incomplete migration set?).`,
+        );
+      }
+      index = qualified.next;
+      if (!isPunct(tokens[index], ',')) break;
+      index += 1;
+    }
+    if (isWord(tokens[index], 'CASCADE') || isWord(tokens[index], 'RESTRICT')) index += 1;
+    if (index < tokens.length) needsReview = true;
+    record(
+      statement,
+      'DROP TABLE',
+      needsReview ? 'warning' : 'parsed',
+      `${notes.join('; ') || 'Could not read the table name'}.`,
+    );
+  };
+
+  const DO_DDL_WORDS = new Set(['policy', 'security', 'alter', 'create', 'drop', 'execute', 'grant', 'revoke']);
+  const doBlocks: { words: Set<string>; statement: SqlStatement }[] = [];
+
+  /**
+   * DO bodies run procedural (often dynamic) SQL that is never modelled. If one
+   * contains DDL keywords, every imported table it names is later marked
+   * incomplete so neither the inventory nor the pgTAP export over-trusts it.
+   */
+  const parseDoBlock = (statement: SqlStatement) => {
+    const words = new Set(statement.text.toLowerCase().match(/[a-z_][a-z0-9_$]*/g) ?? []);
+    if ([...DO_DDL_WORDS].some((word) => words.has(word))) doBlocks.push({ words, statement });
+    record(statement, 'DO', 'unsupported', 'DO block is not executed or modelled; tables it names need review.');
+  };
+
   for (const { statements: fileStatements } of split) {
     for (const statement of fileStatements) {
       const tokens = tokenizeStatement(statement.text, statement.line);
@@ -1064,6 +1142,10 @@ export function parseMigrationFiles(files: MigrationFileInput[]): ParseMigration
         parseAlterPolicy(statement, tokens);
       } else if (firstWord === 'DROP' && secondWord === 'POLICY') {
         parseDropPolicy(statement, tokens);
+      } else if (firstWord === 'DROP' && secondWord === 'TABLE') {
+        parseDropTable(statement, tokens);
+      } else if (firstWord === 'DO') {
+        parseDoBlock(statement);
       } else if (['BEGIN', 'COMMIT', 'ROLLBACK'].includes(firstWord)) {
         record(statement, firstWord, 'parsed', 'Transaction control (not analysed).');
       } else {
@@ -1074,6 +1156,16 @@ export function parseMigrationFiles(files: MigrationFileInput[]): ParseMigration
           'Not a supported table/RLS/policy statement; no state was inferred.',
         );
       }
+    }
+  }
+
+  for (const { words, statement } of doBlocks) {
+    for (const table of tables.values()) {
+      if (!words.has(table.name.toLowerCase())) continue;
+      table.columnsComplete = false;
+      warnings.push(
+        `${statement.file}:${statement.line}: DO block references ${table.displayName} next to DDL keywords; its columns, RLS state and policies are not modelled — needs review.`,
+      );
     }
   }
 
@@ -1088,6 +1180,7 @@ export function parseMigrationFiles(files: MigrationFileInput[]): ParseMigration
       foreignKeys: table.foreignKeys,
       rls: table.rls,
       rlsLocations: table.rlsLocations,
+      forced: table.forced,
       definedInFiles: table.definedInFiles,
       policies: Array.from(table.policies.values()),
       locations: table.locations,

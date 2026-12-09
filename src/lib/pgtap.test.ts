@@ -366,3 +366,172 @@ describe('pgTAP test pack generation', () => {
     expect(sql).toContain('-- UNEXECUTED');
   });
 });
+
+describe('pgTAP generator: PostgreSQL RLS semantics', () => {
+  const ownerB = IDENTITY_UUIDS['user-b'];
+  const ownerSql = (policies: string[], extraColumns = '') =>
+    [
+      'CREATE TABLE public.tasks (',
+      `  id uuid PRIMARY KEY, owner_id uuid NOT NULL${extraColumns}`,
+      ');',
+      'ALTER TABLE public.tasks ENABLE ROW LEVEL SECURITY;',
+      ...policies,
+    ].join('\n');
+  const one = (
+    sql: string,
+    operation: Operation,
+    expected: Scenario['expected'],
+    identityId = expected === 'allow' ? 'user-a' : 'user-b',
+  ) => packFor([scenario({ table, operation, identityId, expected })], importedProject(sql));
+
+  it('proves a denied INSERT by the exact RLS message, not SQLSTATE 42501 alone', () => {
+    const assertion = packFor([
+      scenario({ table, operation: 'INSERT', identityId: 'user-b', expected: 'deny' }),
+    ]).generated[0].assertion;
+    expect(assertion).toContain(`'42501',\n  'new row violates row-level security policy for table "tasks"',`);
+    expect(assertion).not.toContain('null');
+    expect(assertion).not.toContain('returning');
+    expect(assertion).toContain('cross-user denied INSERT');
+  });
+
+  it('labels every deny assertion as cross-user', () => {
+    const pack = packFor(
+      (['SELECT', 'INSERT', 'UPDATE', 'DELETE'] as const).map((operation) =>
+        scenario({ table, operation, identityId: 'user-b', expected: 'deny' }),
+      ),
+    );
+    expect(pack.generated).toHaveLength(4);
+    for (const item of pack.generated) expect(item.assertion).toMatch(/cross-user denied/);
+    expect(pack.readme.contents).toMatch(/cross-user deny/);
+  });
+
+  it('accepts (select auth.uid()), reversed and pg_dump-quoted owner comparisons', () => {
+    const variants = [
+      '((select auth.uid()) = owner_id)',
+      '(auth.uid() = owner_id)',
+      '("owner_id" = "auth"."uid"())',
+      '("owner_id" = ( SELECT "auth"."uid"() AS "uid"))',
+      '(( SELECT auth.uid() AS uid) = tasks.owner_id)',
+    ];
+    for (const expression of variants) {
+      const pack = one(
+        ownerSql([`CREATE POLICY s ON public.tasks FOR SELECT TO authenticated USING ${expression};`]),
+        'SELECT',
+        'allow',
+      );
+      expect(pack.excluded, expression).toEqual([]);
+    }
+    const quotedOther = one(
+      ownerSql([`CREATE POLICY s ON public.tasks FOR SELECT TO authenticated USING ("owner_id" = "AUTH"."uid"());`]),
+      'SELECT',
+      'allow',
+    );
+    expect(quotedOther.excluded[0]?.code).toBe('owner-not-provable');
+  });
+
+  it('uses USING as the new-row check for FOR ALL policies without WITH CHECK', () => {
+    const sql = ownerSql(['CREATE POLICY own ON public.tasks TO authenticated USING (owner_id = auth.uid());']);
+    expect(one(sql, 'INSERT', 'deny').generated).toHaveLength(1);
+    expect(one(sql, 'INSERT', 'allow').generated).toHaveLength(1);
+    expect(one(sql, 'UPDATE', 'allow').generated).toHaveLength(1);
+
+    const looseCheck = ownerSql([
+      'CREATE POLICY s ON public.tasks FOR SELECT TO authenticated USING (owner_id = auth.uid());',
+      'CREATE POLICY u ON public.tasks FOR UPDATE TO authenticated USING (owner_id = auth.uid());',
+      'CREATE POLICY u2 ON public.tasks FOR UPDATE TO authenticated USING (owner_id = auth.uid()) WITH CHECK (true);',
+    ]);
+    expect(one(looseCheck, 'UPDATE', 'allow').excluded[0]?.code).toBe('owner-not-provable');
+  });
+
+  it('requires an owner SELECT policy for INSERT/UPDATE allow checks that read rows back', () => {
+    const writeOnly = ownerSql([
+      'CREATE POLICY i ON public.tasks FOR INSERT TO authenticated WITH CHECK (owner_id = auth.uid());',
+      'CREATE POLICY u ON public.tasks FOR UPDATE TO authenticated USING (owner_id = auth.uid());',
+    ]);
+    expect(one(writeOnly, 'INSERT', 'allow').excluded[0]?.code).toBe('select-visibility-unproven');
+    expect(one(writeOnly, 'UPDATE', 'allow').excluded[0]?.code).toBe('select-visibility-unproven');
+    expect(one(writeOnly, 'INSERT', 'deny').generated).toHaveLength(1);
+
+    const restrictiveSelect = ownerSql([
+      'CREATE POLICY s ON public.tasks FOR SELECT TO authenticated USING (owner_id = auth.uid());',
+      'CREATE POLICY r ON public.tasks AS RESTRICTIVE FOR SELECT TO authenticated USING (true);',
+      'CREATE POLICY i ON public.tasks FOR INSERT TO authenticated WITH CHECK (owner_id = auth.uid());',
+    ]);
+    expect(one(restrictiveSelect, 'INSERT', 'allow').excluded[0]?.code).toBe('select-visibility-unproven');
+  });
+
+  it('asserts in the same UPDATE allow check that an ownership hijack is rejected', () => {
+    const pack = packFor([
+      scenario({ id: 'upd', table, operation: 'UPDATE', identityId: 'user-a', expected: 'allow' }),
+    ]);
+    expect(pack.assertions).toBe(1);
+    const assertion = pack.generated[0].assertion;
+    expect(assertion).toMatch(/^select lives_ok\(\n {2}\$pgtap\$do \$rls\$\n/);
+    expect(assertion).toContain(`set "owner_id" = '${ownerB}' where "id" = `);
+    expect(assertion).toContain('exception when insufficient_privilege then');
+    expect(assertion).toContain(`if sqlerrm = 'new row violates row-level security policy for table "tasks"' then`);
+    expect(assertion).toContain('get diagnostics affected = row_count;');
+    expect(assertion).toContain("'Scenario upd: a permitted UPDATE affects the owner row, and WITH CHECK rejects");
+    expect(pack.sqlFile?.contents).toContain(`('${ownerB}', 'pgtap-user-b@example.invalid')`);
+  });
+
+  it('picks a dollar tag that the table name cannot close', () => {
+    const sql = [
+      'CREATE TABLE public."x$rls$y" (id uuid PRIMARY KEY, owner_id uuid NOT NULL);',
+      'ALTER TABLE public."x$rls$y" ENABLE ROW LEVEL SECURITY;',
+      'CREATE POLICY s ON public."x$rls$y" FOR SELECT TO authenticated USING (owner_id = auth.uid());',
+      'CREATE POLICY u ON public."x$rls$y" FOR UPDATE TO authenticated USING (owner_id = auth.uid());',
+    ].join('\n');
+    const pack = packFor(
+      [scenario({ table: 'public.x$rls$y', operation: 'UPDATE', identityId: 'user-a', expected: 'allow' })],
+      importedProject(sql),
+    );
+    const assertion = pack.generated[0].assertion;
+    expect(assertion).toContain('do $rls1$');
+    expect(assertion.trimEnd().endsWith(");")).toBe(true);
+  });
+
+  it('inserts the synthetic fixture owner into auth.users when an auth FK column uses it', () => {
+    const sql = ownerSql(
+      [
+        'CREATE POLICY s ON public.tasks FOR SELECT TO authenticated USING (owner_id = auth.uid());',
+      ],
+      ', reviewer_id uuid NOT NULL REFERENCES auth.users(id)',
+    );
+    const contents = one(sql, 'SELECT', 'allow').sqlFile?.contents ?? '';
+    expect(contents).toContain(`'${OTHER_USER_UUID}'`);
+    expect(contents).toContain(`('${OTHER_USER_UUID}', 'pgtap-fixture-owner@example.invalid')`);
+  });
+
+  it('refuses to guess between tables whose dotted display names collide', () => {
+    const sql = [
+      'CREATE TABLE a."b.c" (id uuid PRIMARY KEY, owner_id uuid NOT NULL);',
+      'CREATE TABLE "a.b".c (id uuid PRIMARY KEY, owner_id uuid NOT NULL);',
+    ].join('\n');
+    const pack = packFor(
+      [scenario({ table: 'a.b.c', operation: 'SELECT', identityId: 'user-a', expected: 'allow' })],
+      importedProject(sql),
+    );
+    expect(pack.excluded[0]?.code).toBe('table-not-imported');
+    expect(pack.excluded[0]?.reason).toMatch(/more than one/);
+  });
+
+  it('routes the inventory timestamp through comment sanitisation', () => {
+    const project = importedProject();
+    project.importedInventory!.importedAt = '2026-11-16\nselect 1; --';
+    const sql =
+      packFor([scenario({ table, operation: 'SELECT', identityId: 'user-a', expected: 'allow' })], project)
+        .sqlFile?.contents ?? '';
+    expect(sql).toContain('-- Inventory imported at: 2026-11-16 select 1; --');
+    expect(sql).not.toMatch(/\nselect 1; --/);
+  });
+
+  it('excludes tables named in a DDL DO block', () => {
+    const sql = `${OWNER_TABLE_SQL}\nDO $$ BEGIN EXECUTE 'alter table public.tasks disable row level security'; END $$;`;
+    const pack = packFor(
+      [scenario({ table, operation: 'SELECT', identityId: 'user-b', expected: 'deny' })],
+      importedProject(sql),
+    );
+    expect(pack.excluded[0]?.code).toBe('columns-incomplete');
+  });
+});

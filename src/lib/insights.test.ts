@@ -147,4 +147,30 @@ describe('deterministic insights', () => {
     await generateInsights(evidence);
     expect(JSON.stringify(evidence)).toBe(snapshot);
   });
+
+  it('suggests (select auth.uid()) and never guesses a split for dotted table names', async () => {
+    const scenarios = [
+      scenario('scenario-x', { table: 'public.orders', operation: 'SELECT' }),
+      scenario('scenario-y', { table: 'a.b.c', operation: 'SELECT' }),
+    ];
+    const evidence = await ingestEvidence({
+      fileName: 'run.tap',
+      text: '1..2\nnot ok 1 - Scenario scenario-x: x\nnot ok 2 - Scenario scenario-y: y',
+      now,
+      pack: null,
+      project: project(),
+      suite: suite(),
+      scenarios,
+    });
+    const failures = (await generateInsights(evidence)).filter(
+      (insight) => insight.kind === 'failed-assertion',
+    );
+    const sqlFor = (id: string) =>
+      failures.find((insight) => insight.scenarioIds[0] === id)?.suggestionSql ?? '';
+    expect(sqlFor('scenario-x')).toContain('alter table "public"."orders" enable row level security;');
+    expect(sqlFor('scenario-x')).toContain('using (<owner_column> = (select auth.uid()));');
+    expect(sqlFor('scenario-y')).toContain('alter table <schema>.<table> enable row level security;');
+    expect(sqlFor('scenario-y')).not.toContain('"b"."c"');
+  });
 });
+

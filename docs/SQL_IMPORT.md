@@ -46,11 +46,15 @@ No `eval`, `new Function`, shell invocation or SQL execution is used anywhere in
 3. **Statement splitting** — `splitSqlStatements(file, text)` produces statements with their
    starting line. It skips `--` line comments and nested `/* */` block comments, respects
    `'string'` literals (including `E''` backslash escapes), `"quoted identifiers"` (with `""`
-   unescaping) and `$tag$ ... $tag$` dollar quoting. Unterminated constructs are reported as
-   warnings; the remainder of the file is never silently accepted.
+   unescaping) and `$tag$ ... $tag$` dollar quoting. A `$` that continues an identifier
+   (`a$b$`) never opens a dollar quote, and SQL-standard `BEGIN ATOMIC ... END` bodies of
+   `CREATE [OR REPLACE] FUNCTION|PROCEDURE` stay one statement (psql's BEGIN/CASE/END depth
+   heuristic). Unterminated constructs are reported as warnings; the remainder of the file is
+   never silently accepted. The splitter and tokenizer are linear scans (no backtracking regex
+   on file text).
 4. **Statement parsing** — a whitelist parser reads only supported DDL, recording a
    `SourceLocation { file, line, statement }` for every observation.
-5. **Normalization** — the result is an `ImportedInventory` (version 1) containing file metadata,
+5. **Normalization** — the result is an `ImportedInventory` (version 2) containing file metadata,
    tables, policy change events, a statement log (`kind`, `status`, `summary` — no statement
    text) and warnings.
 6. **Persistence** — the inventory becomes project metadata in the local store. Raw files are
@@ -65,8 +69,24 @@ Supported and inventoried:
     arrays such as `text[]` or `varchar(80)` are preserved).
   - Table-level constraints (`CONSTRAINT`, `PRIMARY KEY`, `UNIQUE`, `CHECK`, `FOREIGN KEY`,
     `EXCLUDE`, `LIKE`) are skipped for column extraction.
-- `ALTER TABLE [IF EXISTS] [ONLY] [schema.]name ENABLE ROW LEVEL SECURITY`
-- `ALTER TABLE [IF EXISTS] [ONLY] [schema.]name DISABLE ROW LEVEL SECURITY`
+- `ALTER TABLE [IF EXISTS] [ONLY] [schema.]name action [, action ...]` where every action is one of:
+  - `ENABLE ROW LEVEL SECURITY` / `DISABLE ROW LEVEL SECURITY`
+  - `FORCE ROW LEVEL SECURITY` / `NO FORCE ROW LEVEL SECURITY` — stored as the table's optional
+    `forced` flag (inventories saved before this field existed simply lack it and read as not
+    forced; no version bump). FORCE only affects the table owner, so it does not change the
+    `rls` state or test generation.
+  - `OWNER TO role` — a no-op for columns and policies (pg_dump emits it for every table).
+  - `ADD [COLUMN] [IF NOT EXISTS] column type [constraints]`, `ADD [CONSTRAINT name] PRIMARY KEY (...)`,
+    `ADD [CONSTRAINT name] FOREIGN KEY (...) REFERENCES ...`
+  - `ALTER [COLUMN] column SET|DROP NOT NULL`, `ALTER [COLUMN] column SET|DROP DEFAULT`
+
+  Actions in one statement are applied together (`ADD COLUMN x int, ENABLE ROW LEVEL SECURITY`
+  keeps `x`). Any other action marks the statement `unsupported` and the table's column metadata
+  incomplete (`columnsComplete: false`).
+- `DROP TABLE [IF EXISTS] [schema.]name [, ...] [CASCADE|RESTRICT]` — removes the table and its
+  policies from the inventory and records a `dropped` event for each policy; a later
+  `CREATE TABLE` with the same name is a fresh table, not a duplicate. A missing table without
+  `IF EXISTS` is a warning.
 - `CREATE POLICY name ON [schema.]table`
   `[AS PERMISSIVE|RESTRICTIVE]`
   `[FOR ALL|SELECT|INSERT|UPDATE|DELETE]`
@@ -91,11 +111,15 @@ Explicitly **unsupported** (each becomes a statement-log entry with status `unsu
 `file:line ... needs review` warning, and no table/policy is inferred):
 
 - `CREATE INDEX`, `CREATE VIEW`, `CREATE FUNCTION`, `CREATE TRIGGER`, `GRANT` / `REVOKE`,
-  `ALTER TABLE ... FORCE / NO FORCE ROW LEVEL SECURITY`, `ALTER TABLE ... ENABLE/DISABLE TRIGGER`,
-  `COMMENT ON`, `DROP TABLE`, `DROP SCHEMA`, data statements (`INSERT`/`UPDATE`/`DELETE`),
+  `ALTER TABLE ... ENABLE/DISABLE TRIGGER`, `ALTER TABLE ... DROP/RENAME COLUMN`,
+  `COMMENT ON`, `DROP SCHEMA`, data statements (`INSERT`/`UPDATE`/`DELETE`),
   `SET`, and any statement the whitelist does not recognise.
-- `ALTER TABLE` forms other than the two RLS toggles are reported as unsupported even when they
-  target an imported table, because guessing their effect would be unsafe.
+- `DO` blocks are never executed or modelled. When a `DO` body contains a DDL keyword (`policy`,
+  `security`, `alter`, `create`, `drop`, `execute`, `grant`, `revoke`), every inventoried table
+  whose name appears in the body is marked `columnsComplete: false` with a `needs review`
+  warning, so the inventory and the pgTAP export (`columns-incomplete`) do not over-trust a
+  table whose policies or RLS state may be changed by dynamic SQL. Tables the block reaches only
+  through fully dynamic names cannot be detected.
 - Function bodies inside dollar quotes are recognised as one statement but are not analysed.
 
 Malformed supported statements (missing closing parenthesis, unreadable name, empty column list)
@@ -174,7 +198,8 @@ created.
   intact only when dollar-quoted.
 - The migration set is treated as complete only for reporting purposes — the UI always reminds the
   user that files may be missing.
-- `FORCE ROW LEVEL SECURITY` is reported as unsupported rather than folded into `enabled`/`disabled`.
+- `FORCE ROW LEVEL SECURITY` is kept as a separate `forced` flag rather than folded into
+  `enabled`/`disabled`.
 - No `.sql` file, inventory or verdict leaves the browser; nothing here is suitable as a security
   certification.
 

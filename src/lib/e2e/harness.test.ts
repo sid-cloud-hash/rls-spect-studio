@@ -53,4 +53,12 @@ describe('pgTAP E2E harness', () => {
     expect(sql).not.toContain(OTHER_USER_UUID);
     expect(sql).toContain('select plan(7);');
   });
+
+  it('proves the denied INSERT by the RLS message and covers the ownership hijack', () => {
+    const sql = buildE2eHarness(fixture).pack.sqlFile?.contents ?? '';
+    expect(sql.match(/'new row violates row-level security policy for table "tasks"'/g)).toHaveLength(2);
+    expect(sql).not.toMatch(/'42501',\n\s*null/);
+    expect(sql).toContain(`set "owner_id" = '${IDENTITY_UUIDS['user-b']}' where "id"`);
+    expect(sql.match(/Scenario e2e-case-e:/g)).toHaveLength(1);
+  });
 });

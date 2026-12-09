@@ -59,7 +59,8 @@ export type ExclusionCode =
   | 'privileged-role'
   | 'anon-grants-unknown'
   | 'unknown-identity'
-  | 'identity-uuid-unknown';
+  | 'identity-uuid-unknown'
+  | 'select-visibility-unproven';
 
 export interface GeneratedScenario {
   scenarioId: string;
@@ -121,6 +122,7 @@ interface Prepared {
   table: ImportedTable;
   ownerColumn: string;
   ownerId: string;
+  extraAuthIds: string[];
   fixtureRowId?: string;
 }
 
@@ -144,12 +146,12 @@ function qLiteral(value: string): string {
   return `'${value.replace(/'/g, "''")}'`;
 }
 
-function wrapSql(body: string): string {
-  let tag = '$pgtap$';
+function wrapSql(body: string, base = 'pgtap'): string {
+  let tag = `$${base}$`;
   let suffix = 0;
   while (body.includes(tag)) {
     suffix += 1;
-    tag = `$pgtap${suffix}$`;
+    tag = `$${base}${suffix}$`;
   }
   return `${tag}${body}${tag}`;
 }
@@ -186,6 +188,19 @@ function policyApplies(policy: ImportedPolicy, operation: Operation): boolean {
   });
 }
 
+/** Case-insensitive keyword without the `i` flag, so quoted identifiers stay exact. */
+function keyword(word: string): string {
+  return Array.from(word, (char) => `[${char.toLowerCase()}${char.toUpperCase()}]`).join('');
+}
+
+// auth.uid(), "auth"."uid"(), (select auth.uid()) and pg_dump's ( SELECT "auth"."uid"() AS "uid").
+const AUTH_UID = `(?:"auth"|${keyword('auth')})\\s*\\.\\s*(?:"uid"|${keyword('uid')})\\s*\\(\\s*\\)`;
+const AUTH_UID_SIDE = `(?:${AUTH_UID}|\\(\\s*${keyword('select')}\\s+${AUTH_UID}(?:\\s+${keyword('as')}\\s+(?:"uid"|${keyword('uid')}))?\\s*\\))`;
+const COLUMN_SIDE =
+  '(?:(?:"[^"]+"|[A-Za-z_][A-Za-z0-9_$]*)\\s*\\.\\s*)?(?:"([^"]+)"|([A-Za-z_][A-Za-z0-9_$]*))';
+const OWNER_FORWARD_RE = new RegExp(`^${COLUMN_SIDE}\\s*=\\s*${AUTH_UID_SIDE}$`);
+const OWNER_REVERSED_RE = new RegExp(`^${AUTH_UID_SIDE}\\s*=\\s*${COLUMN_SIDE}$`);
+
 function ownerColumnFromExpression(expression: string | null): string | null {
   if (!expression) return null;
   let value = expression.trim();
@@ -203,21 +218,18 @@ function ownerColumnFromExpression(expression: string | null): string | null {
     if (!wraps) break;
     value = value.slice(1, -1).trim();
   }
-  const forward =
-    /^(?:[A-Za-z_][A-Za-z0-9_$]*\s*\.\s*)?(?:"([^"]+)"|([A-Za-z_][A-Za-z0-9_$]*))\s*=\s*auth\.uid\(\)$/i.exec(
-      value,
-    );
-  const reversed =
-    /^auth\.uid\(\)\s*=\s*(?:[A-Za-z_][A-Za-z0-9_$]*\s*\.\s*)?(?:"([^"]+)"|([A-Za-z_][A-Za-z0-9_$]*))$/i.exec(
-      value,
-    );
-  const match = forward ?? reversed;
+  const match = OWNER_FORWARD_RE.exec(value) ?? OWNER_REVERSED_RE.exec(value);
   if (!match) return null;
   return match[1] ?? match[2].toLowerCase();
 }
 
+/** The new-row check PostgreSQL applies: WITH CHECK, or USING when WITH CHECK is absent. */
+function checkOwnerFor(policy: ImportedPolicy): string | null {
+  return ownerColumnFromExpression(policy.withCheck ?? policy.using);
+}
+
 function expressionOwnerFor(policy: ImportedPolicy, operation: Operation): string | null {
-  if (operation === 'INSERT') return ownerColumnFromExpression(policy.withCheck);
+  if (operation === 'INSERT') return checkOwnerFor(policy);
   return ownerColumnFromExpression(policy.using);
 }
 
@@ -335,7 +347,7 @@ function tableExclusion(
     return {
       code: 'columns-incomplete',
       reason:
-        'The imported table contains ALTER or column syntax that the static analyser cannot model, so fixture columns are incomplete.',
+        'The imported table contains ALTER, DO-block or column syntax that the static analyser cannot model, so fixture columns and policies are incomplete.',
     };
   }
   if (table.rls !== 'enabled') {
@@ -417,6 +429,7 @@ function buildAssertion(
   insertRowId: string,
   insertOwnerId: string,
   ownerColumnName: string,
+  otherOwnerId: string,
 ): string {
   const qualified = qTable(table);
   const key = qIdent(table.primaryKey[0]);
@@ -431,28 +444,50 @@ function buildAssertion(
     }
     const query = `select 1 from ${qualified} where ${key} = ${qLiteral(targetRowId)}`;
     return `select is_empty(\n  ${wrapSql(query)},\n  ${qLiteral(
-      `${prefix}: a denied SELECT reveals no fixture row.`,
+      `${prefix}: a cross-user denied SELECT reveals no row owned by another user.`,
     )}\n);`;
   }
 
   if (scenario.operation === 'UPDATE') {
-    const query = `update ${qualified} set ${key} = ${key} where ${key} = ${qLiteral(
-      targetRowId,
-    )} returning 1`;
+    const target = `where ${key} = ${qLiteral(targetRowId)}`;
     if (scenario.expected === 'allow') {
-      return `select results_eq(\n  ${wrapSql(query)},\n  'values (1)',\n  ${qLiteral(
-        `${prefix}: a permitted UPDATE affects the owner row.`,
+      // One assertion per scenario: the owner-preserving UPDATE must affect exactly the
+      // owner row, and moving that row to another user must fail WITH CHECK (USING
+      // when no WITH CHECK exists). The inner block catches only that exact RLS error.
+      const body = [
+        'declare',
+        '  affected integer;',
+        'begin',
+        `  update ${qualified} set ${key} = ${key} ${target};`,
+        '  get diagnostics affected = row_count;',
+        '  if affected <> 1 then',
+        `    raise exception 'permitted UPDATE affected % rows, expected 1', affected;`,
+        '  end if;',
+        '  begin',
+        `    update ${qualified} set ${qIdent(ownerColumnName)} = ${qLiteral(otherOwnerId)} ${target};`,
+        '  exception when insufficient_privilege then',
+        `    if sqlerrm = ${qLiteral(rlsViolationMessage(table))} then`,
+        '      return;',
+        '    end if;',
+        '    raise;',
+        '  end;',
+        `  raise exception 'ownership change to another user was not rejected';`,
+        'end',
+      ].join('\n');
+      return `select lives_ok(\n  ${wrapSql(`do ${wrapSql(`\n${body}\n`, 'rls')}\n`)},\n  ${qLiteral(
+        `${prefix}: a permitted UPDATE affects the owner row, and WITH CHECK rejects moving it to another user.`,
       )}\n);`;
     }
+    const query = `update ${qualified} set ${key} = ${key} ${target} returning 1`;
     return `select is_empty(\n  ${wrapSql(query)},\n  ${qLiteral(
-      `${prefix}: a denied UPDATE affects no rows.`,
+      `${prefix}: a cross-user denied UPDATE affects no row owned by another user.`,
     )}\n);`;
   }
 
   if (scenario.operation === 'DELETE') {
     const query = `delete from ${qualified} where ${key} = ${qLiteral(targetRowId)} returning 1`;
     return `select is_empty(\n  ${wrapSql(query)},\n  ${qLiteral(
-      `${prefix}: a denied DELETE affects no rows.`,
+      `${prefix}: a cross-user denied DELETE affects no row owned by another user.`,
     )}\n);`;
   }
 
@@ -469,17 +504,29 @@ function buildAssertion(
     return value ?? 'null';
   });
   const columnList = insertColumns.map((column) => qIdent(column.name)).join(', ');
-  const query = `insert into ${qualified} (${columnList}) values (${values.join(', ')}) returning 1`;
+  const insert = `insert into ${qualified} (${columnList}) values (${values.join(', ')})`;
   if (scenario.expected === 'allow') {
-    return `select results_eq(\n  ${wrapSql(query)},\n  'values (1)',\n  ${qLiteral(
+    return `select results_eq(\n  ${wrapSql(`${insert} returning 1`)},\n  'values (1)',\n  ${qLiteral(
       `${prefix}: a permitted INSERT writes the owner row (${
         owner?.name ?? ownerColumnName
       } = current user).`,
     )}\n);`;
   }
-  return `select throws_ok(\n  ${wrapSql(query)},\n  '42501',\n  null,\n  ${qLiteral(
-    `${prefix}: a denied INSERT raises row-level security error 42501.`,
+  // No RETURNING, so only the INSERT policies' check can raise; the exact message
+  // excludes a missing-GRANT 42501 ("permission denied for table ...").
+  return `select throws_ok(\n  ${wrapSql(insert)},\n  '42501',\n  ${qLiteral(
+    rlsViolationMessage(table),
+  )},\n  ${qLiteral(
+    `${prefix}: a cross-user denied INSERT raises the row-level security violation (42501), not a missing GRANT.`,
   )}\n);`;
+}
+
+/**
+ * PostgreSQL's message when the permissive policies' new-row check fails. Only a
+ * failing RESTRICTIVE policy names itself, and permissive checks are evaluated first.
+ */
+function rlsViolationMessage(table: ImportedTable): string {
+  return `new row violates row-level security policy for table "${table.name}"`;
 }
 
 function slugify(value: string): string {
@@ -574,7 +621,11 @@ function readmeFor(
 2. The local database schema matches the migration files named in this pack.
 3. The \`authenticated\` role has the table privileges required by the scenarios (SELECT,
    INSERT, UPDATE, DELETE). Missing grants make tests fail; they never make a denied
-   check pass. This pack does not grant privileges.
+   check pass: a denied INSERT must raise SQLSTATE \`42501\` **and** PostgreSQL's exact
+   row-level security message (\`new row violates row-level security policy for table
+   "<table>"\`), which a missing GRANT (\`permission denied for table ...\`) does not
+   produce. Run with English server messages (the Supabase default). This pack does not
+   grant privileges.
 4. The test runner connects as a role that can insert into \`auth.users\` and bypass RLS
    for fixture setup. The default \`postgres\` role used by \`supabase test db\` does this.
 
@@ -582,7 +633,7 @@ function readmeFor(
 
 - Project: ${oneLine(input.project.name)} (\`${input.project.id}\`)
 - Suite: ${oneLine(input.suite.name)} (\`${input.suite.id}\`)
-- Inventory imported at: ${pack.provenance.inventoryImportedAt ?? 'not available'}
+- Inventory imported at: ${oneLine(pack.provenance.inventoryImportedAt ?? 'not available')}
 - Source files: ${pack.provenance.files.map((file) => `\`${file}\``).join(', ') || 'none'}
 - Scenario IDs: ${pack.provenance.scenarioIds.map((id) => `\`${oneLine(id)}\``).join(', ') || 'none'}
 - Generated assertions: ${pack.assertions}
@@ -615,6 +666,16 @@ deleted. \`auth.users\` inserts use \`on conflict (id) do nothing\` so a local u
 same ID is left untouched.
 
 ## Expected results
+
+Every **deny** check is a **cross-user deny**: the fixture row (or inserted row) belongs to
+a different user than the acting identity, so it proves cross-user isolation only — not
+that the acting user is denied on their own rows.
+
+A permitted INSERT or UPDATE reads the row back (\`RETURNING\` / \`WHERE\`), which
+PostgreSQL also checks against SELECT policies, so those checks are generated only when an
+owner SELECT policy is present. A permitted UPDATE also asserts that moving the row to
+another user (an ownership change) is rejected by WITH CHECK (or by USING when the policy
+has no WITH CHECK).
 
 ${generatedRows}
 
@@ -734,9 +795,19 @@ export function generateTestPack(input: GenerateTestPackInput): TestPackResult {
       continue;
     }
 
-    const table = inventory.tables.find(
+    // Dotted names collide ("a"."b.c" vs "a.b"."c"); never pick one of several matches.
+    const matches = inventory.tables.filter(
       (item) => item.displayName === scenario.table || `${item.schema}.${item.name}` === scenario.table,
     );
+    if (matches.length > 1) {
+      exclude(
+        scenario,
+        'table-not-imported',
+        `The name ${scenario.table} matches more than one imported table (schema and table names contain dots), so the target table is ambiguous.`,
+      );
+      continue;
+    }
+    const table = matches[0];
     if (!table) {
       exclude(
         scenario,
@@ -792,16 +863,26 @@ export function generateTestPack(input: GenerateTestPackInput): TestPackResult {
       ownerName = candidates[0];
       if (
         scenario.operation === 'UPDATE' &&
-        policies.some((policy) => {
-          if (!policy.withCheck) return false;
-          const checkOwner = ownerColumnFromExpression(policy.withCheck);
-          return checkOwner !== ownerName;
-        })
+        policies.some((policy) => checkOwnerFor(policy) !== ownerName)
       ) {
         exclude(
           scenario,
           'owner-not-provable',
-          'An applicable UPDATE policy uses a WITH CHECK expression that is not the same owner comparison, so a permitted write cannot be proven.',
+          'An applicable UPDATE policy checks new rows (WITH CHECK, or USING when WITH CHECK is absent) with something other than the same owner comparison, so neither the permitted write nor the rejected ownership change can be proven.',
+        );
+        continue;
+      }
+      if (
+        scenario.operation !== 'SELECT' &&
+        (restrictiveFor(table, 'SELECT').length > 0 ||
+          !baseOutcomeFor(table, 'SELECT').some(
+            (policy) => expressionOwnerFor(policy, 'SELECT') === ownerName,
+          ))
+      ) {
+        exclude(
+          scenario,
+          'select-visibility-unproven',
+          `The ${scenario.operation} assertion reads the row back (RETURNING / WHERE), which PostgreSQL also checks against SELECT policies; no permissive SELECT policy on the same owner column (and no RESTRICTIVE SELECT policy) proves that visibility.`,
         );
         continue;
       }
@@ -846,6 +927,7 @@ export function generateTestPack(input: GenerateTestPackInput): TestPackResult {
       scenario.expected === 'allow' ? currentUuid : otherIdentityUuid(identity.id) ?? OTHER_USER_UUID;
     const fixtureRowId = deterministicUuid(`${table.displayName}|row|${fixtureOwner}`);
     const insertRowId = deterministicUuid(`${table.displayName}|insert|${scenario.id}`);
+    const otherOwner = otherIdentityUuid(identity.id) ?? OTHER_USER_UUID;
     const assertion = buildAssertion(
       scenario,
       table,
@@ -853,7 +935,18 @@ export function generateTestPack(input: GenerateTestPackInput): TestPackResult {
       insertRowId,
       scenario.expected === 'allow' ? currentUuid : fixtureOwner,
       owner.name,
+      otherOwner,
     );
+    // Every auth.users id the SQL references must exist: FK fixtures and the hijack target.
+    const extraAuthIds = requiredColumns(table, owner.name).some(
+      (column) =>
+        column.name !== owner.name &&
+        column.name !== table.primaryKey[0] &&
+        isAuthUsersForeignKey(table, column),
+    )
+      ? [OTHER_USER_UUID]
+      : [];
+    if (scenario.operation === 'UPDATE' && scenario.expected === 'allow') extraAuthIds.push(otherOwner);
     generated.push({
       scenarioId: scenario.id,
       table: table.displayName,
@@ -867,6 +960,7 @@ export function generateTestPack(input: GenerateTestPackInput): TestPackResult {
       table,
       ownerColumn: owner.name,
       ownerId: fixtureOwner,
+      extraAuthIds,
       ...(scenario.operation === 'INSERT' ? {} : { fixtureRowId }),
     });
   }
@@ -896,6 +990,7 @@ export function generateTestPack(input: GenerateTestPackInput): TestPackResult {
   for (const item of prepared) {
     authIds.add(IDENTITY_UUIDS[item.scenario.identityId]);
     authIds.add(item.ownerId);
+    for (const uuid of item.extraAuthIds) authIds.add(uuid);
   }
   for (const uuid of Array.from(authIds).sort()) {
     const id = Object.keys(IDENTITY_UUIDS).find((key) => IDENTITY_UUIDS[key] === uuid);
@@ -941,7 +1036,7 @@ export function generateTestPack(input: GenerateTestPackInput): TestPackResult {
       '-- Local Supabase development database only. Never run against production.',
       `-- Project: ${commentText(input.project.name)}`,
       `-- Suite: ${commentText(input.suite.name)}`,
-      `-- Inventory imported at: ${provenance.inventoryImportedAt ?? 'not available'}`,
+      `-- Inventory imported at: ${provenance.inventoryImportedAt === null ? 'not available' : commentText(provenance.inventoryImportedAt)}`,
       `-- Source files: ${provenance.files.map(commentText).join(', ') || 'none'}`,
       `-- Scenario IDs: ${provenance.scenarioIds.map(commentText).join(', ') || 'none'}`,
       `-- Versions: Supabase CLI ${SUPABASE_CLI_VERSION}, pgTAP ${PGTAP_VERSION} (verified ${DOCS_VERIFIED_ON}).`,

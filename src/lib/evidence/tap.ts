@@ -87,12 +87,14 @@ function metaKey(raw: string): MetaKey | null {
   return null;
 }
 
+// Hosted terms win so a mixed declaration (`remote prod db.localhost`) never reads as local.
+const HOSTED_TARGET_RE = /\b(?:hosted|remote|production|prod)\b|supabase\.(?:co|in)\b/i;
+const LOCAL_TARGET_RE = /(?<![\w.-])(?:local|localhost|disposable|127\.0\.0\.1)(?![\w.])/i;
+
 function targetClassFrom(target: string | null): EvidenceTargetClass {
   if (!target) return 'unstated';
-  if (/local|127\.0\.0\.1|localhost|disposable/i.test(target)) return 'self-declared-local';
-  if (/hosted|remote|production|prod|supabase\.(co|in)/i.test(target)) {
-    return 'self-declared-hosted';
-  }
+  if (HOSTED_TARGET_RE.test(target)) return 'self-declared-hosted';
+  if (LOCAL_TARGET_RE.test(target)) return 'self-declared-local';
   return 'unstated';
 }
 
@@ -111,16 +113,27 @@ function isIgnorable(line: string): boolean {
   return false;
 }
 
+const DIRECTIVE_RE = /\s*(SKIP|TODO)\b/iy;
+
+/**
+ * Finds ` # SKIP` / ` # TODO` with a linear scan; the former `\s+#…$` regex was
+ * quadratic on long whitespace runs.
+ */
 function parseDirective(
   text: string,
 ): { description: string; directive: 'skip' | 'todo' | null; directiveNote: string } {
-  const match = /\s+#\s*(SKIP|TODO)\b\s*(.*)$/i.exec(text);
-  if (!match) return { description: clean(text), directive: null, directiveNote: '' };
-  return {
-    description: clean(text.slice(0, match.index)),
-    directive: match[1].toLowerCase() as 'skip' | 'todo',
-    directiveNote: clean(match[2], 200),
-  };
+  for (let hash = text.indexOf('#'); hash !== -1; hash = text.indexOf('#', hash + 1)) {
+    if (hash === 0 || !/\s/.test(text[hash - 1])) continue;
+    DIRECTIVE_RE.lastIndex = hash + 1;
+    const match = DIRECTIVE_RE.exec(text);
+    if (!match) continue;
+    return {
+      description: clean(text.slice(0, hash)),
+      directive: match[1].toLowerCase() as 'skip' | 'todo',
+      directiveNote: clean(text.slice(DIRECTIVE_RE.lastIndex), 200),
+    };
+  }
+  return { description: clean(text), directive: null, directiveNote: '' };
 }
 
 /**
@@ -159,7 +172,8 @@ export function parseTap(text: string): ParsedTap {
   const lines = text.split(/\r?\n/);
 
   for (const rawLine of lines) {
-    const line = rawLine.trim();
+    // `.` stops at \r/\u2028/\u2029; a stray one would make the `…(.*)$` patterns backtrack.
+    const line = rawLine.replace(/[\r\u2028\u2029]/g, ' ').trim();
     if (line === '') continue;
 
     if (/supabase\.(co|in)\b|db\.[a-z0-9-]+\.supabase\./i.test(line)) hostedHint = true;

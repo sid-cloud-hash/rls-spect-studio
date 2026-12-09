@@ -169,9 +169,13 @@ Every imported record stores:
 - a raw excerpt, and the full raw text when it is at most 32,000 characters, so the JSON
   export can be re-hashed and re-parsed.
 
-Target classification is derived only from the artifact's own `target` header:
-`self-declared-local` (local/127.0.0.1/localhost/disposable), `self-declared-hosted`
-(hosted/remote/production/prod/supabase.co/supabase.in) or `unstated`. Only a
+Target classification is derived only from the artifact's own `target` header. Hosted terms are
+checked first, as whole words (hosted/remote/production/prod) or `supabase.co`/`supabase.in`, and
+yield `self-declared-hosted`, so a mixed declaration such as `remote prod db.localhost` is never
+local. Otherwise a standalone local term (local/localhost/disposable/127.0.0.1 — not part of a
+longer host name such as `localhost.example.com`) yields `self-declared-local`; anything else is
+`unstated`. TAP lines are parsed with linear scans (the `# SKIP`/`# TODO` directive search no
+longer uses a backtracking regex), so pathological whitespace cannot stall the import. Only a
 self-declared local target can reach `passed`; an unstated or hosted target is
 `incomplete`. The declaration is never described as independently verified.
 

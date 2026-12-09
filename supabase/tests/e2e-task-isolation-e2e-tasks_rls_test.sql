@@ -43,7 +43,7 @@ set local request.jwt.claim.sub = '51c90000-0000-4000-8000-0000000000b1';
 
 select is_empty(
   $pgtap$select 1 from "public"."tasks" where "id" = '4637c8a6-6e4d-474a-86f4-d76376c4d717'$pgtap$,
-  'Scenario e2e-case-b: a denied SELECT reveals no fixture row.'
+  'Scenario e2e-case-b: a cross-user denied SELECT reveals no row owned by another user.'
 );
 
 -- User A · Ana Ruiz (user-a)
@@ -65,10 +65,10 @@ set local role authenticated;
 set local request.jwt.claim.sub = '51c90000-0000-4000-8000-0000000000b1';
 
 select throws_ok(
-  $pgtap$insert into "public"."tasks" ("id", "owner_id", "title") values ('72d4406a-21c4-4f44-822c-4f5d327c4fdb', '8f2a0000-0000-4000-8000-0000000000a1', 'fixture') returning 1$pgtap$,
+  $pgtap$insert into "public"."tasks" ("id", "owner_id", "title") values ('72d4406a-21c4-4f44-822c-4f5d327c4fdb', '8f2a0000-0000-4000-8000-0000000000a1', 'fixture')$pgtap$,
   '42501',
-  null,
-  'Scenario e2e-case-d: a denied INSERT raises row-level security error 42501.'
+  'new row violates row-level security policy for table "tasks"',
+  'Scenario e2e-case-d: a cross-user denied INSERT raises the row-level security violation (42501), not a missing GRANT.'
 );
 
 -- User A · Ana Ruiz (user-a)
@@ -77,10 +77,29 @@ reset request.jwt.claim.sub;
 set local role authenticated;
 set local request.jwt.claim.sub = '8f2a0000-0000-4000-8000-0000000000a1';
 
-select results_eq(
-  $pgtap$update "public"."tasks" set "id" = "id" where "id" = '4637c8a6-6e4d-474a-86f4-d76376c4d717' returning 1$pgtap$,
-  'values (1)',
-  'Scenario e2e-case-e: a permitted UPDATE affects the owner row.'
+select lives_ok(
+  $pgtap$do $rls$
+declare
+  affected integer;
+begin
+  update "public"."tasks" set "id" = "id" where "id" = '4637c8a6-6e4d-474a-86f4-d76376c4d717';
+  get diagnostics affected = row_count;
+  if affected <> 1 then
+    raise exception 'permitted UPDATE affected % rows, expected 1', affected;
+  end if;
+  begin
+    update "public"."tasks" set "owner_id" = '51c90000-0000-4000-8000-0000000000b1' where "id" = '4637c8a6-6e4d-474a-86f4-d76376c4d717';
+  exception when insufficient_privilege then
+    if sqlerrm = 'new row violates row-level security policy for table "tasks"' then
+      return;
+    end if;
+    raise;
+  end;
+  raise exception 'ownership change to another user was not rejected';
+end
+$rls$
+$pgtap$,
+  'Scenario e2e-case-e: a permitted UPDATE affects the owner row, and WITH CHECK rejects moving it to another user.'
 );
 
 -- User B · Ben Ito (user-b)
@@ -91,12 +110,12 @@ set local request.jwt.claim.sub = '51c90000-0000-4000-8000-0000000000b1';
 
 select is_empty(
   $pgtap$update "public"."tasks" set "id" = "id" where "id" = '4637c8a6-6e4d-474a-86f4-d76376c4d717' returning 1$pgtap$,
-  'Scenario e2e-case-f: a denied UPDATE affects no rows.'
+  'Scenario e2e-case-f: a cross-user denied UPDATE affects no row owned by another user.'
 );
 
 select is_empty(
   $pgtap$delete from "public"."tasks" where "id" = '4637c8a6-6e4d-474a-86f4-d76376c4d717' returning 1$pgtap$,
-  'Scenario e2e-case-g: a denied DELETE affects no rows.'
+  'Scenario e2e-case-g: a cross-user denied DELETE affects no row owned by another user.'
 );
 
 reset role;

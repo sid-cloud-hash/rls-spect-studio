@@ -62,12 +62,13 @@ test transaction and removed by its `rollback`.
 | A | SELECT | `user-a` | allow | Owner can read its own row |
 | B | SELECT | `user-b` | deny | Non-owner cannot read a `user-a` row |
 | C | INSERT | `user-a` | allow | Owner can insert a row owned by itself |
-| D | INSERT | `user-b` | deny | Non-owner cannot insert a `user-a`-owned row (SQLSTATE 42501) |
-| E | UPDATE | `user-a` | allow | Owner can update its own row |
+| D | INSERT | `user-b` | deny | Non-owner cannot insert a `user-a`-owned row (SQLSTATE 42501 **and** the exact RLS message) |
+| E | UPDATE | `user-a` | allow | Owner can update its own row, and moving it to `user-b` is rejected by WITH CHECK |
 | F | UPDATE | `user-b` | deny | Non-owner update affects zero rows |
 | G | DELETE | `user-b` | deny | Non-owner delete affects zero rows |
 
-Cases B, D, F and G target the single deterministic fixture row owned by `user-a`; the deny-side
+Every deny case is a **cross-user deny**. Cases B, D, F and G target the single deterministic
+fixture row owned by `user-a`; the deny-side
 fixture owner is the other configured identity, not a synthetic user. That change is covered by
 unit tests in `src/lib/pgtap.test.ts` and `src/lib/e2e/harness.test.ts`.
 
@@ -123,6 +124,11 @@ the per-assertion TAP detail:
  ok 7 - Scenario e2e-case-g: a denied DELETE affects no rows.
 ```
 
+This recording predates the current generator: it was made with `throws_ok(..., '42501', null,
+...)` for case D and without the ownership-hijack check in case E. The committed pack has since
+been regenerated (exact RLS message, `lives_ok` hijack check, "cross-user" descriptions, still
+seven assertions) and is executed by CI; it has not been re-recorded here.
+
 Catalog check on the same database: `pg_class.relrowsecurity = true` for `public.tasks` and four
 policies (`tasks_select_own`, `tasks_insert_own`, `tasks_update_own`, `tasks_delete_own`).
 
@@ -170,7 +176,16 @@ database as disposable; `supabase stop --no-backup` discards it.
 - A `not ok` line names the scenario and shows `have`/`want`. A failure means the observed access
   disagreed with the authored expectation. Investigate the policy or fixture; do not edit the
   expected outcome to force a pass.
-- `throws_ok` with `42501` is the expected SQLSTATE for an RLS `WITH CHECK` violation.
+- A denied INSERT uses `throws_ok(sql, '42501', 'new row violates row-level security policy for
+  table "tasks"', ...)` without `RETURNING`. SQLSTATE `42501` alone would also match a missing
+  GRANT (`permission denied for table tasks`); the exact message proves the INSERT policy's check
+  rejected the row. PostgreSQL evaluates the combined permissive check first and only a failing
+  RESTRICTIVE policy names itself, so the unnamed message is the one a cross-user insert raises.
+  The comparison assumes English server messages (`lc_messages`), the Supabase default.
+- The permitted UPDATE (case E) is one `lives_ok` around a `DO` block: the owner-preserving
+  update must affect exactly one row, and setting `owner_id` to the other user must raise that
+  same RLS message; any other outcome or error fails the assertion. The `DO` block runs as
+  `authenticated` and needs `USAGE` on `plpgsql` (granted to `PUBLIC` by default).
 - The transaction is rolled back whether assertions pass or fail. A failed run leaves no fixture
   behind.
 

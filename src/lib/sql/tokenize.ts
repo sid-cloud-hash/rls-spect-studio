@@ -27,9 +27,24 @@ function countNewlines(text: string): number {
   return count;
 }
 
+const DOLLAR_DELIMITER_RE = /\$([A-Za-z_][A-Za-z0-9_]*)?\$/y;
+const IDENTIFIER_CHAR_RE = /[A-Za-z0-9_$\u0080-\uffff]/;
+const IDENTIFIER_START_RE = /[A-Za-z_\u0080-\uffff]/;
+
 function dollarDelimiterAt(text: string, index: number): string | null {
-  const match = /^\$([A-Za-z_][A-Za-z0-9_]*)?\$/.exec(text.slice(index));
+  // A `$` that continues an identifier (`a$b$`) or a number never opens a dollar quote.
+  if (index > 0 && IDENTIFIER_CHAR_RE.test(text[index - 1])) return null;
+  DOLLAR_DELIMITER_RE.lastIndex = index;
+  const match = DOLLAR_DELIMITER_RE.exec(text);
   return match ? match[0] : null;
+}
+
+/** First letters of CREATE [OR REPLACE] FUNCTION|PROCEDURE, as psql tracks them. */
+function isRoutineHeader(words: string[]): boolean {
+  const [a, b, c, d] = words;
+  if (a !== 'create') return false;
+  if (b === 'function' || b === 'procedure') return true;
+  return b === 'or' && c === 'replace' && (d === 'function' || d === 'procedure');
 }
 
 function escapePrefixedString(text: string, quoteIndex: number): boolean {
@@ -48,10 +63,15 @@ export function splitSqlStatements(file: string, source: string): SplitSqlResult
   let statementLine = 1;
   let line = 1;
   let index = 0;
+  // psql's heuristic: inside CREATE FUNCTION/PROCEDURE, BEGIN (ATOMIC) ... END and
+  // nested CASE ... END keep semicolons inside the statement.
+  let headerWords: string[] = [];
+  let parenDepth = 0;
+  let beginDepth = 0;
 
   const finish = () => {
-    const trimmed = buffer.replace(/\s+$/, '');
-    if (trimmed.trim().length > 0) {
+    const trimmed = buffer.trimEnd();
+    if (trimmed.length > 0) {
       statements.push({
         file,
         index: statements.length + 1,
@@ -61,6 +81,9 @@ export function splitSqlStatements(file: string, source: string): SplitSqlResult
     }
     buffer = '';
     active = false;
+    headerWords = [];
+    parenDepth = 0;
+    beginDepth = 0;
   };
 
   while (index < text.length) {
@@ -112,7 +135,7 @@ export function splitSqlStatements(file: string, source: string): SplitSqlResult
       continue;
     }
 
-    if (char === ';') {
+    if (char === ';' && beginDepth === 0) {
       finish();
       index += 1;
       continue;
@@ -193,6 +216,23 @@ export function splitSqlStatements(file: string, source: string): SplitSqlResult
       }
     }
 
+    if (IDENTIFIER_START_RE.test(char) && !(index > 0 && IDENTIFIER_CHAR_RE.test(text[index - 1]))) {
+      const start = index;
+      while (index < text.length && IDENTIFIER_CHAR_RE.test(text[index])) index += 1;
+      const word = text.slice(start, index);
+      buffer += word;
+      const lower = word.toLowerCase();
+      if (headerWords.length < 4) headerWords.push(lower);
+      if (parenDepth === 0 && isRoutineHeader(headerWords)) {
+        if (lower === 'begin') beginDepth += 1;
+        else if (lower === 'case' && beginDepth > 0) beginDepth += 1;
+        else if (lower === 'end' && beginDepth > 0) beginDepth -= 1;
+      }
+      continue;
+    }
+
+    if (char === '(') parenDepth += 1;
+    if (char === ')' && parenDepth > 0) parenDepth -= 1;
     buffer += char;
     index += 1;
   }

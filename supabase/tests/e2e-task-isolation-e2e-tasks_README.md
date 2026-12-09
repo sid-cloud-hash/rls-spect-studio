@@ -20,7 +20,11 @@
 2. The local database schema matches the migration files named in this pack.
 3. The `authenticated` role has the table privileges required by the scenarios (SELECT,
    INSERT, UPDATE, DELETE). Missing grants make tests fail; they never make a denied
-   check pass. This pack does not grant privileges.
+   check pass: a denied INSERT must raise SQLSTATE `42501` **and** PostgreSQL's exact
+   row-level security message (`new row violates row-level security policy for table
+   "<table>"`), which a missing GRANT (`permission denied for table ...`) does not
+   produce. Run with English server messages (the Supabase default). This pack does not
+   grant privileges.
 4. The test runner connects as a role that can insert into `auth.users` and bypass RLS
    for fixture setup. The default `postgres` role used by `supabase test db` does this.
 
@@ -65,6 +69,16 @@ deleted. `auth.users` inserts use `on conflict (id) do nothing` so a local user 
 same ID is left untouched.
 
 ## Expected results
+
+Every **deny** check is a **cross-user deny**: the fixture row (or inserted row) belongs to
+a different user than the acting identity, so it proves cross-user isolation only — not
+that the acting user is denied on their own rows.
+
+A permitted INSERT or UPDATE reads the row back (`RETURNING` / `WHERE`), which
+PostgreSQL also checks against SELECT policies, so those checks are generated only when an
+owner SELECT policy is present. A permitted UPDATE also asserts that moving the row to
+another user (an ownership change) is rejected by WITH CHECK (or by USING when the policy
+has no WITH CHECK).
 
 | Scenario | Table | Operation | Test identity | Expected |
 | --- | --- | --- | --- | --- |

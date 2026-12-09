@@ -327,6 +327,8 @@ export interface ImportedTable {
   foreignKeys: ImportedForeignKey[];
   rls: ImportedRlsState;
   rlsLocations: SourceLocation[];
+  /** FORCE ROW LEVEL SECURITY seen last (applies RLS to the table owner). Absent in older inventories. */
+  forced?: boolean;
   definedInFiles: boolean;
   policies: ImportedPolicy[];
   locations: SourceLocation[];
