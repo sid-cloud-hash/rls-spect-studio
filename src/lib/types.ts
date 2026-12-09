@@ -26,9 +26,9 @@ export type MatrixCellState =
 export type IdentityKind = 'anon' | 'authenticated' | 'privileged';
 
 /**
- * Where an observation came from. Only `demo-simulation` and `demo-fixture`
- * are produced in this phase; `imported` and `observed` are reserved for real
- * pgTAP or database output and must never be inferred from demo data.
+ * Where an observation came from. Demo runs produce `demo-simulation` and
+ * `demo-fixture`; `imported` marks authored harness scenarios; `observed` is not
+ * produced yet. Neither may ever be inferred from demo data.
  */
 export type ObservationSource =
   | 'demo-simulation'

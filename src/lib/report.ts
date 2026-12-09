@@ -197,7 +197,7 @@ export function buildReportDocument({
     <li>Unknown observations and absent evidence remain in review. They are never converted into “safe”.</li>
     <li>A mismatch is a question for investigation, not proof of a vulnerability. No policy is labelled vulnerable here.</li>
     <li>The Supabase <span class="mono">service_role</span> bypasses RLS. It appears only as privileged context and is excluded from scoring.</li>
-    <li>This Phase 1 workbench has no database connection, authentication or live RLS execution.</li>
+    <li>RLSpect Studio has no database connection, authentication or live RLS execution.</li>
   </ul>
 
   <footer class="doc-foot">
