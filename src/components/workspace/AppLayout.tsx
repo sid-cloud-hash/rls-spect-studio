@@ -69,6 +69,7 @@ export function AppLayout() {
   const [drawerOpen, setDrawerOpen] = useState(false);
   const sidebarRef = useRef<HTMLElement>(null);
   const closeButtonRef = useRef<HTMLButtonElement>(null);
+  const menuButtonRef = useRef<HTMLButtonElement>(null);
   const breadcrumb = useBreadcrumb();
 
   const attentionCount = activeProject
@@ -121,6 +122,11 @@ export function AppLayout() {
       window.cancelAnimationFrame(frame);
       document.body.classList.remove('drawer-open');
       document.removeEventListener('keydown', handleKeyDown);
+      // Return focus to the menu button unless the user already moved it elsewhere.
+      const active = document.activeElement;
+      if (!active || active === document.body || sidebarRef.current?.contains(active)) {
+        menuButtonRef.current?.focus();
+      }
     };
   }, [drawerOpen]);
 
@@ -162,7 +168,7 @@ export function AppLayout() {
           <span className="mono">Demo workspace</span>
           <strong>Lattice field notes</strong>
           <span className="sidebar__workspace-meta">
-            <DemoTag /> Phase 1 · local only
+            <DemoTag /> Local only
           </span>
         </div>
 
@@ -174,7 +180,7 @@ export function AppLayout() {
                 <NavLink
                   key={item.to}
                   to={item.to}
-                  end={item.end}
+                  end={item.end ?? false}
                   className={({ isActive }) => cx('side-nav__item', isActive && 'is-active')}
                   onClick={() => setDrawerOpen(false)}
                 >
@@ -215,6 +221,7 @@ export function AppLayout() {
         <header className="app-topbar">
           <div className="app-topbar__left">
             <button
+              ref={menuButtonRef}
               type="button"
               className="topbar-menu"
               onClick={() => setDrawerOpen(true)}
@@ -267,7 +274,7 @@ export function AppLayout() {
         </main>
 
         <footer className="app-footer">
-          <span>RLSpect Studio · Phase 1 demo</span>
+          <span>RLSpect Studio · local workbench</span>
           <span>
             All checks, identities and outcomes are fictional. No database was queried.
           </span>

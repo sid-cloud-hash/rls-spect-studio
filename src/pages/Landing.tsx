@@ -97,7 +97,7 @@ const features = [
     index: '05',
     title: 'Runtime without risk',
     description:
-      'Phase 1 runs entirely on fictional fixtures in this browser. No credentials, no network scan, no uploaded schema and no production query.',
+      'Everything runs in this browser. Demo runs use fictional fixtures; imported migration files and test output are parsed locally as text. No credentials, no network scan, no upload and no database query.',
     tag: 'Local by design',
   },
   {
@@ -390,7 +390,7 @@ export default function Landing() {
             <Reveal>
               <div className="workflow__foot">
                 <span className="small text-faint">
-                  Three moves. No CLI, no credential file, no production risk in Phase 1.
+                  Three moves. No credential file, and the studio never touches a database.
                 </span>
                 <Link className="link-arrow" to="/app">
                   Walk through the demo workspace
@@ -505,9 +505,10 @@ export default function Landing() {
                 <em>refuses to pretend.</em>
               </h2>
               <p>
-                Phase 1 is deliberately local. Every identity, policy check and run outcome
-                ships as labelled fictional data. There are no credentials to paste, no
-                database to scan, and no security certification hiding in the footer.
+                The studio is deliberately local. Demo identities and run outcomes are labelled
+                fictional data; imported SQL and test output are parsed as text in your browser,
+                never executed or uploaded. There are no credentials to paste, no database to
+                scan, and no security certification hiding in the footer.
               </p>
               <div className="trust-band__actions">
                 <Link className="btn btn--trust btn--md" to="/app/docs#rules">
@@ -523,7 +524,7 @@ export default function Landing() {
 
             <Reveal delay={80} className="trust-ledger">
               <div className="trust-ledger__head">
-                <span className="mono">Trust ledger · Phase 1</span>
+                <span className="mono">Trust ledger · local build</span>
                 <DemoTag />
               </div>
               {[
@@ -561,8 +562,8 @@ export default function Landing() {
                   </h2>
                 </div>
                 <p className="section-intro__copy">
-                  Phase 1 has no billing. These plans describe a possible shape for the
-                  product; the demo is free and complete today.
+                  Nothing is sold. These mock plans only sketch a possible shape for the
+                  product; the workbench is free and complete today.
                 </p>
               </div>
             </Reveal>
@@ -607,7 +608,7 @@ export default function Landing() {
 
             <div className="pricing-foot">
               <span>
-                <Icon name="info" size={14} /> No checkout exists in Phase 1. Prices are
+                <Icon name="info" size={14} /> No checkout exists. Prices are
                 fictional and never collected.
               </span>
               <span className="mono">v0.1 · local demo</span>
@@ -655,7 +656,7 @@ export default function Landing() {
               evidence before the incident.
             </p>
             <span className="site-footer__status">
-              <i aria-hidden="true" /> Phase 1 demo · no live services
+              <i aria-hidden="true" /> Local-only demo · no live services
             </span>
           </div>
           <div className="site-footer__columns">
@@ -692,7 +693,7 @@ export default function Landing() {
         open={planOpen !== null}
         onClose={() => setPlanOpen(null)}
         title={planOpen ? `${planOpen} is a fictional plan` : 'Demo pricing'}
-        description="Phase 1 exists as a local frontend demo. There is no checkout, no payment provider and no account to create."
+        description="RLSpect Studio is a local frontend workbench. There is no checkout, no payment provider and no account to create."
         footer={
           <Button variant="primary" onClick={() => setPlanOpen(null)}>
             Keep exploring
@@ -703,7 +704,7 @@ export default function Landing() {
           <Icon name="info" size={17} />
           <div>
             <strong>Nothing is for sale today.</strong> The Studio and Practice tiers are
-            placeholders to test information architecture. You can use every Phase 1 feature in
+            placeholders to test information architecture. You can use every feature in
             the free demo workspace.
           </div>
         </div>

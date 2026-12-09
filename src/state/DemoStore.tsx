@@ -15,9 +15,11 @@ import {
 } from '../data/fixtures';
 import { prepareDemoRun } from '../lib/engine';
 import {
+  STORAGE_KEY,
   applyRunCompletion,
   buildScenario,
   loadPersistedState,
+  normalizeState,
 } from '../lib/demoState';
 import type {
   DemoState,
@@ -30,8 +32,7 @@ import type {
   Settings,
   Suite,
 } from '../lib/types';
-
-const STORAGE_KEY = 'rls-spect-studio:v1';
+import { useToast } from './ToastProvider';
 
 interface CreateProjectInput {
   name: string;
@@ -89,9 +90,46 @@ function createId(prefix: string, seed: string): string {
 }
 
 export function DemoProvider({ children }: { children: ReactNode }) {
-  const [state, setState] = useState<DemoState>(loadPersistedState);
+  const { pushToast } = useToast();
+  const [boot] = useState(() => loadPersistedState());
+  const [state, setState] = useState<DemoState>(boot.state);
+  const stateRef = useRef(state);
+  stateRef.current = state;
   const runTimers = useRef<number[]>([]);
   const nextRunRef = useRef(state.nextRunNumber);
+  // Unreadable saved data that could not be backed up must never be overwritten.
+  const writesBlocked = useRef(boot.recovery?.backupKey === null);
+  const recoveryNotified = useRef(false);
+  const storageErrorShown = useRef(false);
+  const fromOtherTab = useRef<DemoState | null>(null);
+
+  useEffect(() => {
+    if (!boot.recovery || recoveryNotified.current) return;
+    recoveryNotified.current = true;
+    pushToast(
+      boot.recovery.backupKey
+        ? `Saved workbench data could not be read by this version, so demo fixtures were loaded. The original was kept in local storage under “${boot.recovery.backupKey}”.`
+        : 'Saved workbench data could not be read or backed up. Demo fixtures were loaded and nothing will be saved, so the original stays untouched. Resetting the demo in Settings discards it and starts saving again.',
+      'error',
+    );
+  }, [boot, pushToast]);
+
+  useEffect(() => {
+    const onStorage = (event: StorageEvent) => {
+      if (event.key !== STORAGE_KEY || event.newValue === null) return;
+      let next: DemoState | null = null;
+      try {
+        next = normalizeState(JSON.parse(event.newValue));
+      } catch {
+        /* another tab wrote something unreadable; keep this tab's state */
+      }
+      if (!next) return;
+      fromOtherTab.current = next;
+      setState(next);
+    };
+    window.addEventListener('storage', onStorage);
+    return () => window.removeEventListener('storage', onStorage);
+  }, []);
 
   useEffect(() => {
     nextRunRef.current = Math.max(nextRunRef.current, state.nextRunNumber);
@@ -123,6 +161,8 @@ export function DemoProvider({ children }: { children: ReactNode }) {
   }, [state.settings.theme, state.settings.motion, state.settings.density]);
 
   useEffect(() => {
+    // State loaded from another tab is already stored; writing it back would ping-pong.
+    if (writesBlocked.current || state === fromOtherTab.current) return;
     if (!state.settings.persistence) {
       try {
         window.localStorage.removeItem(STORAGE_KEY);
@@ -135,13 +175,21 @@ export function DemoProvider({ children }: { children: ReactNode }) {
     const timer = window.setTimeout(() => {
       try {
         window.localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+        storageErrorShown.current = false;
       } catch {
-        /* keep the demo usable if storage is full or blocked */
+        // Keep the demo usable if storage is full or blocked, but say so once.
+        if (!storageErrorShown.current) {
+          storageErrorShown.current = true;
+          pushToast(
+            'Changes could not be saved in this browser (storage is full or blocked). They will be lost on reload.',
+            'error',
+          );
+        }
       }
     }, 180);
 
     return () => window.clearTimeout(timer);
-  }, [state]);
+  }, [state, pushToast]);
 
   const setActiveProject = useCallback((projectId: string) => {
     setState((current) =>
@@ -272,19 +320,21 @@ export function DemoProvider({ children }: { children: ReactNode }) {
     return suite;
   }, []);
 
-  const createScenario = useCallback(
-    (input: CreateScenarioInput) => {
-      const scenario = buildScenario(
-        input,
-        state.scenarios,
-        createId('scenario', `${input.table}-${input.operation}-${input.identityId}`),
-        new Date().toISOString(),
-      );
-      setState((current) => ({ ...current, scenarios: [...current.scenarios, scenario] }));
-      return scenario;
-    },
-    [state.scenarios],
-  );
+  const createScenario = useCallback((input: CreateScenarioInput) => {
+    const id = createId('scenario', `${input.table}-${input.operation}-${input.identityId}`);
+    const createdAt = new Date().toISOString();
+    // Throws on a duplicate for the caller; the updater re-checks against the latest state.
+    const scenario = buildScenario(input, stateRef.current.scenarios, id, createdAt);
+    setState((current) => {
+      try {
+        buildScenario(input, current.scenarios, id, createdAt);
+      } catch {
+        return current;
+      }
+      return { ...current, scenarios: [...current.scenarios, scenario] };
+    });
+    return scenario;
+  }, []);
 
   const toggleFlag = useCallback((scenarioId: string) => {
     setState((current) => ({
@@ -297,8 +347,9 @@ export function DemoProvider({ children }: { children: ReactNode }) {
 
   const startRun = useCallback(
     (suiteId: string): Run | null => {
-      const suite = state.suites.find((item) => item.id === suiteId);
-      const suiteScenarios = state.scenarios.filter((item) => item.suiteId === suiteId);
+      const { suites, scenarios } = stateRef.current;
+      const suite = suites.find((item) => item.id === suiteId);
+      const suiteScenarios = scenarios.filter((item) => item.suiteId === suiteId);
       if (!suite || suiteScenarios.length === 0) return null;
 
       const runNumber = nextRunRef.current;
@@ -326,7 +377,7 @@ export function DemoProvider({ children }: { children: ReactNode }) {
 
       return prepared.run;
     },
-    [state.suites, state.scenarios],
+    [],
   );
 
   const addEvidence = useCallback((evidence: ExecutionEvidence) => {
@@ -348,6 +399,7 @@ export function DemoProvider({ children }: { children: ReactNode }) {
     } catch {
       /* no-op */
     }
+    writesBlocked.current = false;
     const fresh = createInitialState();
     nextRunRef.current = fresh.nextRunNumber;
     setState(fresh);

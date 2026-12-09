@@ -2,11 +2,13 @@ import { useEffect, useMemo, useRef, useState, type DragEvent } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { Button } from '../components/ui/Button';
 import { EmptyState } from '../components/ui/EmptyState';
-import { Icon, type IconName } from '../components/ui/Icon';
+import { EvidenceStatusPill } from '../components/ui/EvidenceStatusPill';
+import { Icon } from '../components/ui/Icon';
 import { PageHeader } from '../components/ui/PageHeader';
 import { MissingRecord } from '../components/workspace/MissingRecord';
 import { IDENTITIES } from '../data/fixtures';
 import { cx } from '../lib/cx';
+import { downloadText } from '../lib/download';
 import { formatBytes, formatDateTime } from '../lib/format';
 import { useDocumentTitle } from '../lib/useDocumentTitle';
 import {
@@ -25,34 +27,11 @@ import {
 import { generateInsights, type ExecutionInsight } from '../lib/insights';
 import { generateTestPack } from '../lib/pgtap';
 import { buildVerifiedReportDocument, evidenceJsonFileName, verifiedReportFileName } from '../lib/verifiedReport';
-import type { ExecutionEvidence, ExecutionStatus } from '../lib/types';
+import type { ExecutionEvidence } from '../lib/types';
 import { useDemo } from '../state/DemoStore';
 import { useToast } from '../state/ToastProvider';
 
 const ACCEPT = '.tap,.txt,.log,.out,.json,.test,.prove,text/plain,application/json';
-
-const STATUS_ICONS: Record<ExecutionStatus, IconName> = {
-  passed: 'check',
-  failed: 'alert',
-  incomplete: 'clock',
-  invalid: 'x',
-};
-
-const STATUS_SHORT: Record<ExecutionStatus, string> = {
-  passed: 'Parsed pass',
-  failed: 'Parsed failures',
-  incomplete: 'Incomplete',
-  invalid: 'Invalid',
-};
-
-export function EvidenceStatusPill({ status, full = false }: { status: ExecutionStatus; full?: boolean }) {
-  return (
-    <span className={cx('evidence-status', `evidence-status--${status}`)} title={executionStatusLabels[status]}>
-      <Icon name={STATUS_ICONS[status]} size={13} />
-      {full ? executionStatusLabels[status] : STATUS_SHORT[status]}
-    </span>
-  );
-}
 
 function totalsLine(evidence: ExecutionEvidence): string {
   const totals = evidence.totals;
@@ -80,18 +59,6 @@ function EvidenceTotals({ evidence }: { evidence: ExecutionEvidence }) {
       ))}
     </div>
   );
-}
-
-function downloadText(name: string, text: string, mime: string) {
-  const blob = new Blob([text], { type: mime });
-  const url = URL.createObjectURL(blob);
-  const anchor = document.createElement('a');
-  anchor.href = url;
-  anchor.download = name;
-  document.body.appendChild(anchor);
-  anchor.click();
-  anchor.remove();
-  window.setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
 export function EvidenceImport() {
@@ -134,6 +101,14 @@ export function EvidenceImport() {
         : null,
     [project, suite, suiteScenarios],
   );
+
+  // Evidence is matched only against checks the pack actually contains; excluded
+  // checks are "not in pack", never "missing", so a complete run can still pass.
+  const packScenarios = useMemo(() => {
+    const generated = new Set(pack?.generated.map((item) => item.scenarioId));
+    return suiteScenarios.filter((scenario) => generated.has(scenario.id));
+  }, [pack, suiteScenarios]);
+  const notInPack = pack?.excluded.length ?? 0;
 
   const [packSha256, setPackSha256] = useState<string | null>(null);
   useEffect(() => {
@@ -199,7 +174,7 @@ export function EvidenceImport() {
         pack,
         project: project ?? null,
         suite: suite ?? null,
-        scenarios: suiteScenarios,
+        scenarios: packScenarios,
       });
       addEvidence(evidence);
       pushToast(
@@ -329,6 +304,9 @@ export function EvidenceImport() {
                   <p className="field-hint">
                     {suiteScenarios.length} authored {suiteScenarios.length === 1 ? 'check' : 'checks'} ·
                     pack {pack?.status === 'generated' ? `${pack.assertions} assertions` : 'cannot be generated'}
+                    {notInPack > 0
+                      ? ` · ${notInPack} not in pack (excluded by the generator; not matched or counted as missing)`
+                      : ''}
                   </p>
                 </div>
               ) : (
@@ -581,7 +559,7 @@ export function EvidenceDetail() {
   const { pushToast } = useToast();
   const navigate = useNavigate();
   const evidence = state.evidence.find((item) => item.id === evidenceId);
-  const [insights, setInsights] = useState<ExecutionInsight[] | null>(null);
+  const [insights, setInsights] = useState<ExecutionInsight[] | 'unavailable' | null>(null);
   const [confirmRemove, setConfirmRemove] = useState(false);
 
   useDocumentTitle(evidence ? `${evidence.id} · Evidence` : 'Evidence record');
@@ -590,9 +568,13 @@ export function EvidenceDetail() {
     let cancelled = false;
     setInsights(null);
     if (!evidence) return;
-    generateInsights(evidence).then((next) => {
-      if (!cancelled) setInsights(next);
-    });
+    generateInsights(evidence)
+      .then((next) => {
+        if (!cancelled) setInsights(next);
+      })
+      .catch(() => {
+        if (!cancelled) setInsights('unavailable');
+      });
     return () => {
       cancelled = true;
     };
@@ -622,16 +604,20 @@ export function EvidenceDetail() {
       pushToast('Invalid evidence cannot produce a verified execution report.', 'error');
       return;
     }
-    void generateInsights(evidence).then((current) => {
-      const html = buildVerifiedReportDocument({
-        evidence,
-        insights: current,
-        preparedBy,
-        generatedAt: new Date(),
+    generateInsights(evidence)
+      .then((current) => {
+        const html = buildVerifiedReportDocument({
+          evidence,
+          insights: current,
+          preparedBy,
+          generatedAt: new Date(),
+        });
+        downloadText(verifiedReportFileName(evidence), html, 'text/html;charset=utf-8');
+        pushToast('Standalone verified execution report downloaded.', 'success');
+      })
+      .catch(() => {
+        pushToast('The verified report could not be generated. Nothing was downloaded.', 'error');
       });
-      downloadText(verifiedReportFileName(evidence), html, 'text/html;charset=utf-8');
-      pushToast('Standalone verified execution report downloaded.', 'success');
-    });
   };
 
   const remove = () => {
@@ -1009,7 +995,9 @@ export function EvidenceDetail() {
             this build uses deterministic rules only.
           </span>
         </div>
-        {!insights ? (
+        {insights === 'unavailable' ? (
+          <p className="small muted">Observations are unavailable for this record.</p>
+        ) : !insights ? (
           <p className="small muted">Preparing deterministic notes…</p>
         ) : insights.length === 0 ? (
           <EmptyState

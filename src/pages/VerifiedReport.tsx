@@ -2,10 +2,12 @@ import { useEffect, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { Button } from '../components/ui/Button';
 import { EmptyState } from '../components/ui/EmptyState';
+import { EvidenceStatusPill } from '../components/ui/EvidenceStatusPill';
 import { Icon } from '../components/ui/Icon';
 import { PageHeader } from '../components/ui/PageHeader';
 import { DemoTag } from '../components/ui/StatusPill';
 import { cx } from '../lib/cx';
+import { downloadText } from '../lib/download';
 import {
   assertionResultLabels,
   buildEvidenceJson,
@@ -24,7 +26,6 @@ import {
 import { useDocumentTitle } from '../lib/useDocumentTitle';
 import { useDemo } from '../state/DemoStore';
 import { useToast } from '../state/ToastProvider';
-import { EvidenceStatusPill } from './Evidence';
 
 export type ReportKind = 'demo' | 'verified';
 
@@ -71,18 +72,6 @@ export function ReportTabs({
   );
 }
 
-function download(name: string, text: string, mime: string) {
-  const blob = new Blob([text], { type: mime });
-  const url = URL.createObjectURL(blob);
-  const anchor = document.createElement('a');
-  anchor.href = url;
-  anchor.download = name;
-  document.body.appendChild(anchor);
-  anchor.click();
-  anchor.remove();
-  window.setTimeout(() => URL.revokeObjectURL(url), 1000);
-}
-
 /**
  * Verified execution reporting. The only input is an imported artifact;
  * invalid evidence is never offered, and there is no code path that turns a
@@ -109,15 +98,19 @@ export function VerifiedReports({
   const evidence = reportable.find((item) => item.id === evidenceId) ?? reportable[0];
   const [preparedBy, setPreparedBy] = useState(state.settings.displayName || 'Local operator');
   const [generatedAt, setGeneratedAt] = useState(() => new Date());
-  const [insights, setInsights] = useState<ExecutionInsight[] | null>(null);
+  const [insights, setInsights] = useState<ExecutionInsight[] | 'unavailable' | null>(null);
 
   useEffect(() => {
     let cancelled = false;
     setInsights(null);
     if (!evidence) return;
-    generateInsights(evidence).then((next) => {
-      if (!cancelled) setInsights(next);
-    });
+    generateInsights(evidence)
+      .then((next) => {
+        if (!cancelled) setInsights(next);
+      })
+      .catch(() => {
+        if (!cancelled) setInsights('unavailable');
+      });
     return () => {
       cancelled = true;
     };
@@ -127,21 +120,25 @@ export function VerifiedReports({
 
   const downloadReport = () => {
     if (!evidence) return;
-    void generateInsights(evidence).then((current) => {
-      const html = buildVerifiedReportDocument({
-        evidence,
-        insights: current,
-        preparedBy: author,
-        generatedAt,
+    generateInsights(evidence)
+      .then((current) => {
+        const html = buildVerifiedReportDocument({
+          evidence,
+          insights: current,
+          preparedBy: author,
+          generatedAt,
+        });
+        downloadText(verifiedReportFileName(evidence), html, 'text/html;charset=utf-8');
+        pushToast('Verified execution report downloaded. It contains imported evidence only.', 'success');
+      })
+      .catch(() => {
+        pushToast('The verified report could not be generated. Nothing was downloaded.', 'error');
       });
-      download(verifiedReportFileName(evidence), html, 'text/html;charset=utf-8');
-      pushToast('Verified execution report downloaded. It contains imported evidence only.', 'success');
-    });
   };
 
   const downloadJson = () => {
     if (!evidence) return;
-    download(
+    downloadText(
       evidenceJsonFileName(evidence),
       buildEvidenceJson(evidence),
       'application/json;charset=utf-8',
@@ -543,7 +540,9 @@ export function VerifiedReports({
 
               <section className="report-section" aria-labelledby="verified-insights-heading">
                 <h3 id="verified-insights-heading">Observations &amp; suggested remediation</h3>
-                {!insights ? (
+                {insights === 'unavailable' ? (
+                  <p className="report-note">Observations are unavailable for this record.</p>
+                ) : !insights ? (
                   <p className="report-note">Preparing deterministic observations…</p>
                 ) : insights.length === 0 ? (
                   <p className="report-note">No failures, gaps or unmatched assertions were detected.</p>

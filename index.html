@@ -9,15 +9,10 @@
     />
     <meta name="theme-color" content="#08110f" />
     <title>RLSpect Studio — the RLS regression workbench</title>
-    <link rel="preconnect" href="https://fonts.googleapis.com" />
-    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-    <link
-      href="https://fonts.googleapis.com/css2?family=Fraunces:ital,opsz,wght@0,9..144,300..700;1,9..144,300..700&family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600&display=swap"
-      rel="stylesheet"
-    />
     <script>
       (function () {
         try {
+          // Key must match STORAGE_KEY in src/lib/demoState.ts.
           var saved = JSON.parse(localStorage.getItem('rls-spect-studio:v1') || 'null');
           var settings = (saved && saved.settings) || {};
           var theme = settings.theme || 'ink';

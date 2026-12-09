@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { renderToString } from 'react-dom/server';
 import { MemoryRouter } from 'react-router-dom';
 import { AppRoutes } from './App';
+import WorkspaceRoutes from './pages/WorkspaceRoutes';
 import { DemoProvider } from './state/DemoStore';
 import { ToastProvider } from './state/ToastProvider';
 
@@ -10,7 +11,7 @@ function renderRoute(path: string): string {
     <MemoryRouter initialEntries={[path]}>
       <ToastProvider>
         <DemoProvider>
-          <AppRoutes />
+          <AppRoutes workspace={<WorkspaceRoutes />} />
         </DemoProvider>
       </ToastProvider>
     </MemoryRouter>,

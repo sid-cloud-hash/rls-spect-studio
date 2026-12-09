@@ -444,7 +444,7 @@ export function LandingDemo() {
         <Button
           variant={phase === 'done' ? 'secondary' : 'primary'}
           size="sm"
-          icon={phase === 'running' ? undefined : 'play'}
+          {...(phase === 'running' ? {} : { icon: 'play' as const })}
           onClick={runDemo}
           disabled={phase === 'running'}
         >

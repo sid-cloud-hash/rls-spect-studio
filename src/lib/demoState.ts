@@ -25,6 +25,13 @@ import type {
   ExecutionStatus,
   ExpectedResult,
   IdentityKind,
+  ImportedInventory,
+  ImportedPolicyCommand,
+  ImportedPolicyEvent,
+  ImportedPolicyMode,
+  ImportedRlsState,
+  ImportedStatement,
+  ImportedTable,
   ObservationProvenance,
   ObservationSource,
   ObservedResult,
@@ -36,9 +43,14 @@ import type {
   ScenarioResult,
   Settings,
   Suite,
+  TableColumn,
+  TableDefinition,
 } from './types';
 
 export const CURRENT_STATE_VERSION = 3;
+
+/** localStorage key for persisted state (index.html's inline theme script repeats it). */
+export const STORAGE_KEY = 'rls-spect-studio:v1';
 
 const OPERATIONS: Operation[] = ['SELECT', 'INSERT', 'UPDATE', 'DELETE'];
 const OBSERVATIONS: ObservedResult[] = ['allow', 'deny', 'unknown', 'not-run', 'privileged'];
@@ -110,14 +122,186 @@ function normalizeProvenance(
   return observationProvenanceFor(actual, origin, identityId);
 }
 
+const PROJECT_TEMPLATES: Project['template'][] = [
+  'commerce',
+  'editorial',
+  'customer',
+  'content',
+  'blank',
+  'imported',
+];
+const RLS_STATES: ImportedRlsState[] = ['enabled', 'disabled', 'not-found'];
+const POLICY_COMMANDS: ImportedPolicyCommand[] = ['ALL', 'SELECT', 'INSERT', 'UPDATE', 'DELETE'];
+const POLICY_MODES: ImportedPolicyMode[] = ['PERMISSIVE', 'RESTRICTIVE'];
+const POLICY_ACTIONS: ImportedPolicyEvent['action'][] = ['created', 'altered', 'renamed', 'dropped'];
+const STATEMENT_STATUSES: ImportedStatement['status'][] = ['parsed', 'warning', 'unsupported'];
+
+function isNumber(value: unknown): value is number {
+  return typeof value === 'number' && Number.isFinite(value);
+}
+
+function isStringList(value: unknown): value is string[] {
+  return Array.isArray(value) && value.every(isString);
+}
+
+function isListOf(value: unknown, check: (item: unknown) => boolean): value is unknown[] {
+  return Array.isArray(value) && value.every(check);
+}
+
+function isLocation(value: unknown): boolean {
+  return isRecord(value) && isString(value.file) && isNumber(value.line) && isNumber(value.statement);
+}
+
+function isImportedColumn(value: unknown): boolean {
+  return (
+    isRecord(value) &&
+    isString(value.name) &&
+    isString(value.type) &&
+    typeof value.nullable === 'boolean' &&
+    typeof value.hasDefault === 'boolean' &&
+    typeof value.generated === 'boolean'
+  );
+}
+
+function isImportedPolicy(value: unknown): boolean {
+  return (
+    isRecord(value) &&
+    isString(value.id) &&
+    isString(value.schema) &&
+    isString(value.table) &&
+    isString(value.name) &&
+    includes(POLICY_COMMANDS, value.command) &&
+    includes(POLICY_MODES, value.mode) &&
+    isStringList(value.roles) &&
+    (value.using === null || isString(value.using)) &&
+    (value.withCheck === null || isString(value.withCheck)) &&
+    typeof value.expressionsTruncated === 'boolean' &&
+    isLocation(value.location)
+  );
+}
+
+function isImportedTable(value: unknown): value is ImportedTable {
+  return (
+    isRecord(value) &&
+    isString(value.schema) &&
+    isString(value.name) &&
+    isString(value.displayName) &&
+    isListOf(value.columns, isImportedColumn) &&
+    typeof value.columnsComplete === 'boolean' &&
+    isStringList(value.primaryKey) &&
+    isListOf(
+      value.foreignKeys,
+      (key) =>
+        isRecord(key) &&
+        isStringList(key.columns) &&
+        isString(key.referencedSchema) &&
+        isString(key.referencedTable) &&
+        isStringList(key.referencedColumns),
+    ) &&
+    includes(RLS_STATES, value.rls) &&
+    isListOf(value.rlsLocations, isLocation) &&
+    (value.forced === undefined || typeof value.forced === 'boolean') &&
+    typeof value.definedInFiles === 'boolean' &&
+    isListOf(value.policies, isImportedPolicy) &&
+    isListOf(value.locations, isLocation)
+  );
+}
+
+/**
+ * A malformed inventory table is dropped whole, never partially repaired:
+ * silently losing one (e.g. restrictive) policy could turn a generated deny
+ * into a false pass. A malformed inventory envelope drops the inventory, so
+ * the project asks for a re-import instead of feeding bad data to the pack.
+ */
+function normalizeInventory(value: unknown): ImportedInventory | null {
+  if (!isRecord(value) || value.version !== 2 || !isString(value.importedAt)) return null;
+  const stats = value.stats;
+  if (
+    !isRecord(stats) ||
+    !['totalStatements', 'parsed', 'needsReview', 'tables', 'policies', 'incompleteTables'].every(
+      (key) => isNumber(stats[key]),
+    )
+  ) {
+    return null;
+  }
+  const filesOk = isListOf(
+    value.files,
+    (file) => isRecord(file) && isString(file.name) && isNumber(file.size) && isNumber(file.statements),
+  );
+  const eventsOk = isListOf(
+    value.policyEvents,
+    (event) =>
+      isRecord(event) &&
+      includes(POLICY_ACTIONS, event.action) &&
+      isString(event.policyName) &&
+      isString(event.schema) &&
+      isString(event.table) &&
+      isString(event.note) &&
+      isLocation(event.location),
+  );
+  const statementsOk = isListOf(
+    value.statements,
+    (statement) =>
+      isRecord(statement) &&
+      isLocation(statement.location) &&
+      isString(statement.kind) &&
+      includes(STATEMENT_STATUSES, statement.status) &&
+      isString(statement.summary),
+  );
+  if (!filesOk || !eventsOk || !statementsOk || !isStringList(value.warnings)) return null;
+  if (!Array.isArray(value.tables)) return null;
+  const inventory = value as unknown as ImportedInventory;
+  return {
+    version: 2,
+    importedAt: value.importedAt,
+    files: inventory.files,
+    tables: value.tables.filter(isImportedTable),
+    policyEvents: inventory.policyEvents,
+    statements: inventory.statements,
+    warnings: inventory.warnings,
+    stats: inventory.stats,
+  };
+}
+
+function normalizeTable(value: unknown): TableDefinition | null {
+  if (!isRecord(value) || !isString(value.name)) return null;
+  const columns = Array.isArray(value.columns)
+    ? value.columns.filter(
+        (column): column is TableColumn =>
+          isRecord(column) && isString(column.name) && isString(column.type),
+      )
+    : [];
+  const table: TableDefinition = {
+    name: value.name,
+    columns: columns.map((column) => ({ name: column.name, type: column.type })),
+    policyCount: isNumber(value.policyCount) ? value.policyCount : 0,
+    // Unknown RLS state is never shown as enabled.
+    rlsEnabled: value.rlsEnabled === true,
+  };
+  if (isString(value.note)) table.note = value.note;
+  if (isString(value.schema)) table.schema = value.schema;
+  if (includes(RLS_STATES, value.rlsState)) table.rlsState = value.rlsState;
+  if (typeof value.columnsComplete === 'boolean') table.columnsComplete = value.columnsComplete;
+  if (isStringList(value.primaryKey)) table.primaryKey = [...value.primaryKey];
+  return table;
+}
+
 function normalizeProject(value: unknown): Project | null {
   if (!isRecord(value) || !isString(value.id) || !isString(value.name)) return null;
-  if (!Array.isArray(value.tables)) return null;
-  return {
-    ...(value as unknown as Project),
-    tables: value.tables as Project['tables'],
+  const project: Project = {
+    id: value.id,
+    name: value.name,
+    schema: asString(value.schema),
+    description: asString(value.description),
+    template: includes(PROJECT_TEMPLATES, value.template) ? value.template : 'blank',
+    tables: Array.isArray(value.tables)
+      ? value.tables.map(normalizeTable).filter((table): table is TableDefinition => table !== null)
+      : [],
     createdAt: asString(value.createdAt),
   };
+  const inventory = normalizeInventory(value.importedInventory);
+  if (inventory) project.importedInventory = inventory;
+  return project;
 }
 
 function normalizeSuite(value: unknown, projectIds: Set<string>): Suite | null {
@@ -455,15 +639,44 @@ export function normalizeState(value: unknown): DemoState | null {
   };
 }
 
-export function loadPersistedState(): DemoState {
-  if (typeof window === 'undefined') return createInitialState();
+export interface LoadResult {
+  state: DemoState;
+  /**
+   * Set when saved data existed but could not be used (unparseable, invalid,
+   * or from a newer version). `backupKey` names the untouched copy, or is
+   * null when even the backup could not be written — callers must then not
+   * overwrite the original key.
+   */
+  recovery: { backupKey: string | null } | null;
+}
+
+export function loadPersistedState(
+  storage?: Pick<Storage, 'getItem' | 'setItem'>,
+  now: number = Date.now(),
+): LoadResult {
+  let raw: string | null = null;
   try {
-    const raw = window.localStorage.getItem('rls-spect-studio:v1');
-    if (!raw) return createInitialState();
-    return normalizeState(JSON.parse(raw)) ?? createInitialState();
+    // Reading window.localStorage itself can throw in hardened browsers.
+    storage ??= typeof window === 'undefined' ? undefined : window.localStorage;
+    raw = storage?.getItem(STORAGE_KEY) ?? null;
   } catch {
-    return createInitialState();
+    /* storage unavailable — nothing to recover */
   }
+  if (!raw) return { state: createInitialState(), recovery: null };
+  let state: DemoState | null = null;
+  try {
+    state = normalizeState(JSON.parse(raw));
+  } catch {
+    /* unparseable — fall through to the backup */
+  }
+  if (state) return { state, recovery: null };
+  let backupKey: string | null = `${STORAGE_KEY}:backup-${now}`;
+  try {
+    storage?.setItem(backupKey, raw);
+  } catch {
+    backupKey = null;
+  }
+  return { state: createInitialState(), recovery: { backupKey } };
 }
 
 export interface NewScenarioInput {

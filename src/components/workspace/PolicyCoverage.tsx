@@ -34,7 +34,7 @@ export function PolicyCoverage({
 }: {
   table: ImportedTable;
   projectId: string;
-  suiteId?: string;
+  suiteId?: string | undefined;
   className?: string;
 }) {
   const suggestions = suggestChecks(table);

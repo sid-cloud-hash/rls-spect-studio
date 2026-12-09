@@ -7,6 +7,7 @@ import { PageHeader } from '../components/ui/PageHeader';
 import { StaticTag } from '../components/ui/StatusPill';
 import { IDENTITIES, IDENTITY_BY_ID } from '../data/fixtures';
 import { cx } from '../lib/cx';
+import { downloadText } from '../lib/download';
 import { formatDateTime } from '../lib/format';
 import { generateTestPack, DOCS_VERIFIED_ON, PGTAP_VERSION, SUPABASE_CLI_VERSION, type TestPackFile, type TestPackResult } from '../lib/pgtap';
 import { useDocumentTitle } from '../lib/useDocumentTitle';
@@ -20,21 +21,13 @@ function fileName(path: string): string {
 }
 
 function downloadFile(file: TestPackFile, pushToast: (message: string, tone?: 'info' | 'success' | 'error') => void) {
-  const blob = new Blob([file.contents], { type: 'text/plain;charset=utf-8' });
-  const url = URL.createObjectURL(blob);
-  const anchor = document.createElement('a');
-  anchor.href = url;
-  anchor.download = fileName(file.name);
-  document.body.appendChild(anchor);
-  anchor.click();
-  anchor.remove();
-  window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+  downloadText(fileName(file.name), file.contents, 'text/plain;charset=utf-8');
   pushToast(`${fileName(file.name)} downloaded. Nothing was executed.`, 'success');
 }
 
-function PackStats({ pack, selected }: { pack: TestPackResult; selected: number }) {
+function PackStats({ pack, checks }: { pack: TestPackResult; checks: number }) {
   const items = [
-    { label: 'Selected checks', value: selected, hint: 'Scenarios in this suite selection' },
+    { label: 'Suite checks', value: checks, hint: 'Every scenario in this suite' },
     { label: 'Assertions', value: pack.assertions, hint: 'One pgTAP assertion each' },
     { label: 'Cannot generate', value: pack.excluded.length, hint: 'Shown with a reason' },
     { label: 'Files', value: pack.status === 'generated' ? 2 : 1, hint: 'SQL when available + README' },
@@ -69,17 +62,13 @@ export function TestPack() {
   const suites = project ? state.suites.filter((suite) => suite.projectId === project.id) : [];
   const [suiteChoice, setSuiteChoice] = useState('');
   const suite = suites.find((item) => item.id === suiteChoice) ?? suites[0];
-  const suiteScenarios = suite
-    ? state.scenarios.filter((scenario) => scenario.suiteId === suite.id)
-    : [];
-  const allIds = suiteScenarios.map((scenario) => scenario.id);
+  const suiteScenarios = useMemo(
+    () => (suite ? state.scenarios.filter((scenario) => scenario.suiteId === suite.id) : []),
+    [state.scenarios, suite],
+  );
 
-  const [selection, setSelection] = useState<{ suiteId: string; ids: string[] } | null>(null);
-  const selectedIds =
-    selection && suite && selection.suiteId === suite.id
-      ? selection.ids.filter((id) => allIds.includes(id))
-      : allIds;
-
+  // Always the whole suite: Evidence import recomputes this exact pack to bind
+  // its SHA-256, so a partial selection here could never be matched there.
   const pack = useMemo(
     () =>
       project && suite
@@ -88,10 +77,10 @@ export function TestPack() {
             suite,
             identities: IDENTITIES,
             scenarios: suiteScenarios,
-            scenarioIds: selectedIds,
+            scenarioIds: suiteScenarios.map((scenario) => scenario.id),
           })
         : null,
-    [project, suite, suiteScenarios, selectedIds],
+    [project, suite, suiteScenarios],
   );
 
   const [tab, setTab] = useState<PreviewTab>('sql');
@@ -105,27 +94,6 @@ export function TestPack() {
     () => new Map(pack?.excluded.map((item) => [item.scenarioId, item]) ?? []),
     [pack],
   );
-
-  const toggle = (scenarioId: string) => {
-    if (!suite) return;
-    setSelection({
-      suiteId: suite.id,
-      ids: selectedIds.includes(scenarioId)
-        ? selectedIds.filter((id) => id !== scenarioId)
-        : [...selectedIds, scenarioId],
-    });
-    setCopyState('idle');
-  };
-
-  const selectAll = () => {
-    if (!suite) return;
-    setSelection({ suiteId: suite.id, ids: allIds });
-  };
-
-  const clearAll = () => {
-    if (!suite) return;
-    setSelection({ suiteId: suite.id, ids: [] });
-  };
 
   const activeFile = tab === 'sql' ? pack?.sqlFile ?? null : pack?.readme ?? null;
 
@@ -229,7 +197,6 @@ export function TestPack() {
               const next = event.target.value;
               setProjectChoice(next);
               setSuiteChoice('');
-              setSelection(null);
               setCopyState('idle');
               setActiveProject(next);
             }}
@@ -310,23 +277,17 @@ export function TestPack() {
         />
       ) : (
         <>
-          {pack ? <PackStats pack={pack} selected={selectedIds.length} /> : null}
+          {pack ? <PackStats pack={pack} checks={suiteScenarios.length} /> : null}
 
           <div className="test-pack__selection-bar">
             <div>
-              <p className="eyebrow mono">Scenario selection</p>
+              <p className="eyebrow mono">Suite checks</p>
               <p className="small muted">
-                Every selected scenario is re-checked against the import. Unsupported checks stay
-                visible with a cannot-generate reason instead of being silently dropped.
+                The pack covers every check in the suite, re-checked against the import. Unsupported
+                checks stay visible with a cannot-generate reason instead of being silently dropped.
               </p>
             </div>
             <div className="test-pack__selection-actions">
-              <Button variant="quiet" size="sm" onClick={selectAll}>
-                Select all
-              </Button>
-              <Button variant="quiet" size="sm" onClick={clearAll}>
-                Clear
-              </Button>
               <Link
                 className="btn btn--ghost btn--sm"
                 to="/app/scenarios/new"
@@ -343,7 +304,6 @@ export function TestPack() {
               <caption className="sr-only">Scenario eligibility for the pgTAP export</caption>
               <thead>
                 <tr>
-                  <th scope="col">Include</th>
                   <th scope="col">Scenario</th>
                   <th scope="col">Table</th>
                   <th scope="col">Operation</th>
@@ -358,15 +318,7 @@ export function TestPack() {
                   const excluded = excludedById.get(scenario.id);
                   const identity = IDENTITY_BY_ID[scenario.identityId];
                   return (
-                    <tr key={scenario.id} className={cx(!selectedIds.includes(scenario.id) && 'is-muted')}>
-                      <td>
-                        <input
-                          type="checkbox"
-                          checked={selectedIds.includes(scenario.id)}
-                          onChange={() => toggle(scenario.id)}
-                          aria-label={`Include scenario ${scenario.id}`}
-                        />
-                      </td>
+                    <tr key={scenario.id}>
                       <td className="mono test-pack__scenario-id" title={scenario.id}>
                         {scenario.id}
                       </td>
@@ -391,9 +343,7 @@ export function TestPack() {
                             <span>{excluded.reason}</span>
                             <code className="mono">{excluded.code}</code>
                           </div>
-                        ) : (
-                          <span className="muted small">Not selected</span>
-                        )}
+                        ) : null}
                       </td>
                     </tr>
                   );
@@ -458,8 +408,8 @@ export function TestPack() {
               ) : null}
 
               <p className="test-pack__footnote">
-                pgTAP output is not imported in this phase. To record evidence, run the pack locally
-                and keep the actual output outside this export. Generated SQL remains unexecuted.
+                Generated SQL remains unexecuted. To record evidence, run the pack locally and import
+                its TAP output on the <Link to="/app/evidence">Execution evidence</Link> page.
               </p>
             </section>
           ) : null}

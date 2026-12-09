@@ -491,7 +491,7 @@ export function Docs() {
 
           <section id="limits" className="doc-section" aria-labelledby="docs-limits-title">
             <p className="eyebrow">08 · Scope</p>
-            <h2 id="docs-limits-title">Known limits in Phase 1</h2>
+            <h2 id="docs-limits-title">Known limits</h2>
             <div className="callout callout--review">
               <Icon name="alert" size={18} />
               <div>
@@ -500,7 +500,8 @@ export function Docs() {
                   results are deterministic simulations from fictional fixtures. Static migration
                   import parses text only; it does not execute SQL, validate PostgreSQL syntax fully
                   or prove runtime policy behaviour. The pgTAP export writes files for you to run
-                  locally; it does not run them, record their output or contact a database. Do not
+                  locally; it does not run them or contact a database. Imported TAP output is parsed as
+                  text and only records what you ran elsewhere. Do not
                   use any of these features as security assurance for a real system.
                 </p>
               </div>
@@ -532,7 +533,7 @@ export function Docs() {
               <details>
                 <summary>Does it connect to my Supabase project?</summary>
                 <p>
-                  Not in Phase 1. There is no credential field, network scan or SQL execution. The
+                  No. There is no credential field, network scan or SQL execution. The
                   “connections” count is always zero in this build.
                 </p>
               </details>
@@ -580,7 +581,7 @@ export function Docs() {
                 <summary>Can I run the generated tests against production?</summary>
                 <p>
                   The export is designed for a disposable local Supabase database and the local
-                  <span className="mono"> supabase test db</span> workflow. This phase has no
+                  <span className="mono"> supabase test db</span> workflow. The studio has no
                   remote or production execution path. Do not adapt the files to a hosted project
                   without an independent review of fixtures, roles and rollback.
                 </p>

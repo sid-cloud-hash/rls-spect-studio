@@ -3,9 +3,12 @@ import {
   applyRunCompletion,
   buildScenario,
   completeRun,
+  loadPersistedState,
   normalizeState,
   observationProvenanceFor,
+  STORAGE_KEY,
 } from './demoState';
+import { parseMigrationFiles } from './sqlImport';
 import { prepareDemoRun } from './engine';
 import { createInitialState } from '../data/fixtures';
 import type { DemoState, Run, Scenario } from './types';
@@ -336,5 +339,100 @@ describe('persisted state validation and migration', () => {
     const run = normalized?.runs.find((item) => item.id === legacyRun.id);
     expect(run?.results[0].provenance.simulated).toBe(true);
     expect(run?.results[0].outcome).toBe(base.runs[0].results[0].outcome);
+  });
+});
+
+describe('project and inventory validation', () => {
+  const base = createInitialState();
+  const withProject = (project: Record<string, unknown>) =>
+    normalizeState({ ...base, projects: [{ ...base.projects[0], ...project }, ...base.projects.slice(1)] });
+
+  it('keeps valid fixtures unchanged', () => {
+    expect(normalizeState(base)?.projects).toEqual(base.projects);
+  });
+
+  it('repairs a table with missing fields instead of passing it through', () => {
+    const project = withProject({ tables: [{ name: 'orders' }, { columns: [] }, 'x'] })?.projects[0];
+    expect(project?.tables).toEqual([
+      { name: 'orders', columns: [], policyCount: 0, rlsEnabled: false },
+    ]);
+  });
+
+  it('keeps the project but empties tables that are not a list', () => {
+    const project = withProject({ tables: 'nope' })?.projects[0];
+    expect(project?.id).toBe(base.projects[0].id);
+    expect(project?.tables).toEqual([]);
+  });
+
+  it('keeps a valid imported inventory and drops malformed ones or tables', () => {
+    const { inventory } = parseMigrationFiles([
+      {
+        name: '001.sql',
+        size: 0,
+        text: 'create table public.notes (id uuid primary key, owner_id uuid not null);\nalter table public.notes enable row level security;\ncreate policy "own" on public.notes for select using (owner_id = auth.uid());',
+      },
+    ]);
+    expect(inventory).not.toBeNull();
+    const kept = withProject({ template: 'imported', importedInventory: inventory })?.projects[0];
+    expect(kept?.importedInventory).toEqual(inventory);
+
+    const badTable = { ...inventory!.tables[0], policies: [{ name: 'half a policy' }] };
+    const filtered = withProject({
+      importedInventory: { ...inventory, tables: [badTable, inventory!.tables[0]] },
+    })?.projects[0];
+    expect(filtered?.importedInventory?.tables).toEqual([inventory!.tables[0]]);
+
+    const dropped = withProject({ importedInventory: { version: 2, tables: 'nope' } })?.projects[0];
+    expect(dropped?.importedInventory).toBeUndefined();
+  });
+});
+
+describe('loading persisted state', () => {
+  function memoryStorage(initial: Record<string, string>) {
+    const data = new Map(Object.entries(initial));
+    return {
+      data,
+      getItem: (key: string) => data.get(key) ?? null,
+      setItem: (key: string, value: string) => {
+        data.set(key, value);
+      },
+    };
+  }
+
+  it('loads valid saved state without a backup', () => {
+    const storage = memoryStorage({ [STORAGE_KEY]: JSON.stringify(createInitialState()) });
+    const result = loadPersistedState(storage, 1);
+    expect(result.recovery).toBeNull();
+    expect(storage.data.size).toBe(1);
+  });
+
+  it('starts fresh without a backup when nothing is saved', () => {
+    const result = loadPersistedState(memoryStorage({}), 1);
+    expect(result.recovery).toBeNull();
+    expect(result.state.projects.length).toBeGreaterThan(0);
+  });
+
+  for (const raw of ['{not json', '{"schemaVersion":99}', JSON.stringify({ ...createInitialState(), schemaVersion: 4 })]) {
+    it(`backs up unreadable data before falling back: ${raw.slice(0, 20)}`, () => {
+      const storage = memoryStorage({ [STORAGE_KEY]: raw });
+      const result = loadPersistedState(storage, 1234);
+      expect(result.recovery).toEqual({ backupKey: `${STORAGE_KEY}:backup-1234` });
+      expect(storage.data.get(`${STORAGE_KEY}:backup-1234`)).toBe(raw);
+      expect(storage.data.get(STORAGE_KEY)).toBe(raw);
+      expect(result.state.projects.length).toBeGreaterThan(0);
+    });
+  }
+
+  it('reports a failed backup so the caller can avoid overwriting', () => {
+    const result = loadPersistedState(
+      {
+        getItem: () => '{not json',
+        setItem: () => {
+          throw new Error('QuotaExceededError');
+        },
+      },
+      1,
+    );
+    expect(result.recovery).toEqual({ backupKey: null });
   });
 });

@@ -5498,12 +5498,18 @@ button.matrix-cell:hover {
     left: 0;
     width: 268px;
     transform: translateX(-102%);
-    transition: transform 0.24s var(--ease-out);
+    /* Hidden (and so not tabbable) once the slide-out finishes. */
+    visibility: hidden;
+    transition:
+      transform 0.24s var(--ease-out),
+      visibility 0s linear 0.24s;
     box-shadow: var(--shadow-lg);
   }
 
   .sidebar.is-open {
     transform: translateX(0);
+    visibility: visible;
+    transition: transform 0.24s var(--ease-out);
   }
 
   .sidebar__close {

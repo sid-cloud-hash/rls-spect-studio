@@ -259,7 +259,7 @@ export function Projects() {
         <Icon name="info" size={18} />
         <p>
           Demo projects are stored in this browser only. They contain fictional table names,
-          identities and expectations. RLSpect Studio Phase 1 has no database connection, so
+          identities and expectations. RLSpect Studio has no database connection, so
           creating a project never reads or writes a real schema.
         </p>
       </div>

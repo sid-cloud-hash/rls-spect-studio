@@ -20,6 +20,7 @@ import { buildReportDocument, reportFileName } from '../lib/report';
 import { formatDate, formatDateTime } from '../lib/format';
 import { useDocumentTitle } from '../lib/useDocumentTitle';
 import { cx } from '../lib/cx';
+import { downloadText } from '../lib/download';
 import { ReportTabs, VerifiedReports, type ReportKind } from './VerifiedReport';
 
 export function Reports() {
@@ -69,8 +70,8 @@ export function Reports() {
     selectedRun
       ? {
           run: selectedRun,
-          suite,
-          project,
+          ...(suite ? { suite } : {}),
+          ...(project ? { project } : {}),
           preparedBy: author,
           generatedAt,
           includeReviewQueue,
@@ -86,15 +87,7 @@ export function Reports() {
     const payload = reportPayload();
     if (!payload) return;
     const html = buildReportDocument(payload);
-    const blob = new Blob([html], { type: 'text/html;charset=utf-8' });
-    const url = URL.createObjectURL(blob);
-    const anchor = document.createElement('a');
-    anchor.href = url;
-    anchor.download = reportFileName(payload.run);
-    document.body.appendChild(anchor);
-    anchor.click();
-    anchor.remove();
-    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+    downloadText(reportFileName(payload.run), html, 'text/html;charset=utf-8');
     pushToast(
       'Standalone demo report downloaded. It contains fictional data and no live results.',
       'success',
@@ -489,7 +482,7 @@ export function Reports() {
                     only as privileged context and is excluded from scoring.
                   </li>
                   <li>
-                    Phase 1 has no database connection, authentication or live RLS execution.
+                    The studio has no database connection, authentication or live RLS execution.
                   </li>
                 </ul>
               </section>
