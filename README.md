@@ -6,9 +6,10 @@ explicit evidence rules, and exports a readable report plus an **unexecuted** pg
 Real pgTAP / pg_prove output can be imported as execution evidence and reported separately
 from the fictional demo.
 
-RLSpect Studio is deliberately not a live security scanner. Nothing in this repository
-connects to a database, authenticates a user, executes SQL, or calls a network API. Every
-simulated observation in the product is fictional demo data, and every surface says so.
+RLSpect Studio is deliberately not a live security scanner. The application never connects
+to a database, authenticates a user, executes SQL, or calls a network API. The only code in
+this repository that executes SQL is the opt-in pgTAP test harness and its CI workflow, which
+run a generated pack against a disposable local Supabase stack. Every simulated observation in the product is fictional demo data, and every surface says so.
 Imported execution artifacts are parsed in the browser and are never executed or uploaded.
 
 ## What it does today
@@ -27,7 +28,7 @@ Imported execution artifacts are parsed in the browser and are never executed or
 
 ## Requirements
 
-- Node.js 20 or newer (CI uses 20; the project is developed on current Node 24)
+- Node.js 22 or newer (CI uses 22; the version is pinned in `.nvmrc`)
 - npm 10 or newer with lockfile v3 support
 - A modern browser
 
@@ -39,7 +40,11 @@ npm run dev        # Vite dev server
 npm run build      # tsc --noEmit && vite build
 npm run preview    # serve the production build
 npm run typecheck  # tsc --noEmit
-npm test           # Vitest (unit + route smoke)
+npm run lint       # ESLint
+npm test           # Vitest (unit, interaction and route smoke)
+npm run test:coverage      # Vitest with coverage report
+npm run test:e2e           # Playwright end-to-end tests (Chromium)
+npm run test:e2e:generate  # regenerate the committed pgTAP pack in supabase/tests
 ```
 
 `npm ci` is the supported install path; the lockfile is committed and CI verifies it.
@@ -84,9 +89,12 @@ native binary is permitted on the target host.
 - A **mismatch** is a question for investigation, not proof of a vulnerability.
 - The Supabase **service role** bypasses RLS. It is displayed as privileged context and is
   never scored as a user outcome.
-- Every result carries **provenance**: currently `demo-simulation` or `demo-fixture`, both
-  simulated. `imported` and `observed` are reserved for future real pgTAP/database output
-  and are never inferred from demo data.
+- Every demo run result carries **provenance** `demo-simulation` or `demo-fixture`, both
+  simulated. Imported pgTAP / pg_prove / JSON output is kept as separate execution-evidence
+  records (with a recomputed artifact hash) and is never merged into demo runs. The
+  `imported` source marks scenarios authored for real execution, such as the pgTAP harness
+  scenarios; `observed` (live database observation) is not produced. Neither is ever
+  inferred from demo data.
 
 ## SQL import and pgTAP workflow
 
@@ -126,9 +134,8 @@ evidence contracts.
 - No user-uploaded source code is executed; SQL files are parsed as text only.
 - All demo state is client-side. When persistence is enabled it is stored under
   `rls-spect-studio:v1` in `localStorage`; disabling persistence removes that key.
-- The only external runtime request is the Google Fonts stylesheet and font files referenced
-  by `index.html`. Self-hosting them and adding a restrictive Content-Security-Policy are
-  recommended before any production deployment.
+- Fonts are self-hosted and the production build applies a Content-Security-Policy. The app
+  makes no external runtime requests.
 - Reports are unsigned, editable HTML. They are not certifications and state their limits.
 - Imported execution evidence is parsed in the browser, stored locally, and never uploaded.
   SHA-256 is recomputed from the imported bytes; a hash inside a file is never trusted as
@@ -142,9 +149,11 @@ Current gates (all run locally and in CI via `.github/workflows/ci.yml`):
 
 ```bash
 npm ci
+npm run lint
 npm run typecheck
 npm test
 npm run build
+npm run test:e2e
 ```
 
 The test suite covers classification honesty rules, agreement denominators, provenance,
@@ -158,8 +167,8 @@ rendering. It does not claim runtime security coverage of any database.
 `.github/workflows/pgtap-e2e.yml` additionally generates the pgTAP pack, starts a disposable
 local Supabase stack, verifies the database target is local, and runs `supabase test db`.
 
-See [docs/BASELINE_AUDIT.md](docs/BASELINE_AUDIT.md) for the audit history and current
-finding status.
+[docs/BASELINE_AUDIT.md](docs/BASELINE_AUDIT.md) is a historical pre-1.0 audit record. See
+[CHANGELOG.md](CHANGELOG.md) for release changes.
 
 ## Known limitations
 
@@ -180,7 +189,19 @@ finding status.
   itself still never executes the pack.
 - Completed run results are immutable snapshots. Review flags are live annotations on
   scenarios and do not rewrite historical runs.
-- No ESLint configuration yet; typecheck and tests are the current static gates.
-- The production bundle is a single chunk above Vite's 500 kB warning threshold.
-- Accessibility has been implemented and smoke-checked in earlier phases but is not yet
-  covered by automated tests.
+- Automated accessibility checks cover the tested routes only; they do not replace a manual
+  accessibility review.
+
+## Contributing
+
+See [CONTRIBUTING.md](CONTRIBUTING.md) for setup, gates and pull request expectations, and
+[CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md). Changes are recorded in [CHANGELOG.md](CHANGELOG.md).
+
+## Security
+
+Report vulnerabilities privately as described in [SECURITY.md](SECURITY.md). Demo results and
+reports are not security claims.
+
+## License
+
+[MIT](LICENSE) © RLSpect Studio contributors
