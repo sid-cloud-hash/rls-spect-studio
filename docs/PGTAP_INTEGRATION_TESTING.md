@@ -85,8 +85,8 @@ suite and seven scenarios, calls `generateTestPack()`, and refuses to write anyt
 - no scenario was excluded,
 - exactly seven assertions were produced.
 
-Output is deterministic. CI regenerates the pack and fails on `git diff --exit-code --
-supabase/tests`, so a committed file cannot drift from the generator.
+Output is deterministic. CI regenerates the pack and fails if `git status --porcelain --
+supabase/tests` is not empty, so a committed file cannot drift from the generator.
 
 The header comment in the generated file says **UNEXECUTED** because that is the app's provenance
 statement at generation time: the application did not contact a database. The committed copy in
@@ -194,9 +194,9 @@ database as disposable; `supabase stop --no-backup` discards it.
 `.github/workflows/pgtap-e2e.yml` runs on Ubuntu and:
 
 1. installs from the lockfile and generates the pack with `npm run test:e2e:generate`,
-2. fails if `git diff --exit-code -- supabase/tests` shows drift,
-3. installs Supabase CLI `3.1.0` with `supabase/setup-cli@v1` and reports `supabase --version`,
-4. starts the local stack and applies migrations with `supabase db reset`,
+2. fails if `git status --porcelain -- supabase/tests` shows changed or untracked files,
+3. installs Supabase CLI `3.1.0` with `supabase/setup-cli` (v1, pinned by SHA) and reports `supabase --version`,
+4. starts a fresh local stack with `supabase start`, which applies `supabase/migrations`,
 5. runs `scripts/verify-local-supabase.sh` to confirm the CLI is unlinked and the resolved
    target is `127.0.0.1`,
 6. runs `supabase test db`, teeing the output to `pgtap-output/pgtap-test-db.txt`,

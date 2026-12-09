@@ -92,6 +92,8 @@ export function AppLayout() {
   useEffect(() => {
     if (!drawerOpen) return;
     document.body.classList.add('drawer-open');
+    const sidebar = sidebarRef.current;
+    const menuButton = menuButtonRef.current;
     const frame = window.requestAnimationFrame(() => closeButtonRef.current?.focus());
 
     const handleKeyDown = (event: KeyboardEvent) => {
@@ -124,8 +126,8 @@ export function AppLayout() {
       document.removeEventListener('keydown', handleKeyDown);
       // Return focus to the menu button unless the user already moved it elsewhere.
       const active = document.activeElement;
-      if (!active || active === document.body || sidebarRef.current?.contains(active)) {
-        menuButtonRef.current?.focus();
+      if (!active || active === document.body || sidebar?.contains(active)) {
+        menuButton?.focus();
       }
     };
   }, [drawerOpen]);
@@ -206,8 +208,8 @@ export function AppLayout() {
             <Icon name="shield" size={15} />
             <p>Fictional fixtures only. No production database is connected.</p>
           </div>
-          <Link to="/app/settings" className="sidebar__user" aria-label="Open demo profile settings">
-            <span className="avatar">{initials(state.settings.displayName)}</span>
+          <Link to="/app/settings" className="sidebar__user">
+            <span className="avatar" aria-hidden="true">{initials(state.settings.displayName)}</span>
             <span className="sidebar__user-copy">
               <strong>{state.settings.displayName}</strong>
               <small>Demo profile</small>
@@ -262,9 +264,10 @@ export function AppLayout() {
             <Link
               to="/app/settings"
               className="avatar avatar--sm"
-              aria-label={`Open settings for ${state.settings.displayName}`}
             >
-              {initials(state.settings.displayName)}
+              {/* No aria-label: the accessible name must contain the visible initials (WCAG 2.5.3). */}
+              <span aria-hidden="true">{initials(state.settings.displayName)}</span>
+              <span className="sr-only">Open settings for {state.settings.displayName}</span>
             </Link>
           </div>
         </header>

@@ -277,8 +277,8 @@ export default function Landing() {
             </Reveal>
 
             <ol className="workflow-steps">
-              <Reveal delay={0}>
-                <li className="workflow-step">
+              <li>
+                <Reveal delay={0} className="workflow-step">
                   <span className="workflow-step__index serif">01</span>
                   <div className="workflow-step__body">
                     <h3>Model the cast</h3>
@@ -309,11 +309,11 @@ export default function Landing() {
                       <em>RLS bypass</em>
                     </span>
                   </div>
-                </li>
-              </Reveal>
+                </Reveal>
+              </li>
 
-              <Reveal delay={90}>
-                <li className="workflow-step">
+              <li>
+                <Reveal delay={90} className="workflow-step">
                   <span className="workflow-step__index serif">02</span>
                   <div className="workflow-step__body">
                     <h3>Write the expectation</h3>
@@ -341,11 +341,11 @@ export default function Landing() {
                       <DemoTag />
                     </div>
                   </div>
-                </li>
-              </Reveal>
+                </Reveal>
+              </li>
 
-              <Reveal delay={180}>
-                <li className="workflow-step">
+              <li>
+                <Reveal delay={180} className="workflow-step">
                   <span className="workflow-step__index serif">03</span>
                   <div className="workflow-step__body">
                     <h3>Read the evidence</h3>
@@ -383,8 +383,8 @@ export default function Landing() {
                       </span>
                     </div>
                   </div>
-                </li>
-              </Reveal>
+                </Reveal>
+              </li>
             </ol>
 
             <Reveal>

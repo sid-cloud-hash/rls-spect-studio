@@ -28,13 +28,17 @@ First public release.
 
 - pgTAP deny assertions require the row-level security violation message, not only SQLSTATE
   `42501` (which also matches a missing GRANT).
-- Generated assertions model SELECT-policy visibility gating for UPDATE, DELETE and
-  RETURNING.
+- INSERT/UPDATE allow assertions are generated only when a matching owner SELECT policy
+  makes the row visible; otherwise they are excluded with `select-visibility-unproven`.
+- The test-pack page always generates the full suite pack, so its hash matches the one
+  evidence import recomputes (per-check selection was removed).
+- Workspace routes load as a separate chunk; the landing page no longer downloads them.
 - Evidence matching considers only assertions present in the generated pack.
 - Fonts are self-hosted and the production build applies a Content-Security-Policy; the app
   makes no external runtime requests.
-- Upgraded to React Router 7 and a current Vitest release.
-- CI runs on Node.js 22.
+- Upgraded to React Router 7, Vite 7 and Vitest 5 (`npm audit` reports 0 vulnerabilities).
+- CI runs on Node.js 22 with actions pinned to commit SHAs, job timeouts and concurrency
+  limits; tagged releases publish a zipped build.
 
 ### Fixed
 
@@ -45,10 +49,15 @@ First public release.
   - Combined `ALTER TABLE` actions in one statement are parsed.
   - More variants of the owner-policy pattern (`auth.uid() = owner`) are recognized.
   - `USING` is applied as the `WITH CHECK` fallback where PostgreSQL does so.
-  - Tokenizer handles dollar-quoted bodies and `BEGIN ATOMIC` function bodies correctly.
+  - Tokenizer no longer treats `$` inside identifiers as a dollar quote and keeps
+    `BEGIN ATOMIC` function bodies as one statement.
+- Execution-target classification checks hosted terms first, so names such as
+  `remote prod db.localhost` are no longer classed as local.
 - Unreadable saved state is preserved under a backup key instead of being overwritten.
 - Storage quota errors and concurrent edits from multiple tabs are handled without data loss.
 
 ### Security
 
 - Removed backtracking regular expressions (ReDoS) from the TAP parser and SQL tokenizer.
+- Persisted projects and inventories are validated field by field before use.
+- Imported timestamps are sanitised before being written into generated SQL comments.

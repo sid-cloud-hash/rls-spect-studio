@@ -2,32 +2,32 @@ name: pgTAP E2E
 
 on:
   push:
-    branches:
-      - main
-      - 'feat/**'
-      - 'fix/**'
-      - 'test/**'
+    branches: [main]
   pull_request:
   workflow_dispatch:
 
 permissions:
   contents: read
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   pgtap:
     name: pgTAP against disposable local Supabase
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 30
     env:
       SUPABASE_CLI_VERSION: 3.1.0
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Set up Node
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: 20
+          node-version-file: .nvmrc
           cache: npm
 
       - name: Install from lockfile
@@ -39,22 +39,21 @@ jobs:
       - name: Generate pgTAP pack from the app generator
         run: npm run test:e2e:generate
 
+      # Porcelain status also catches new untracked files, which `git diff` would miss.
       - name: Fail if the committed pack is stale
-        run: git diff --exit-code -- supabase/tests
+        run: test -z "$(git status --porcelain -- supabase/tests)" || { git status --porcelain -- supabase/tests; exit 1; }
 
       - name: Install pinned Supabase CLI
-        uses: supabase/setup-cli@v1
+        uses: supabase/setup-cli@1dedf2c611547ede7232d26866dd3c56ab903bbb # v1.7.3
         with:
           version: ${{ env.SUPABASE_CLI_VERSION }}
 
       - name: Report Supabase CLI version
         run: supabase --version
 
+      # A fresh `supabase start` applies supabase/migrations itself, so no separate `db reset`.
       - name: Start disposable local stack
         run: supabase start
-
-      - name: Apply harness migrations
-        run: supabase db reset
 
       - name: Verify the execution target is local
         run: |
@@ -72,7 +71,7 @@ jobs:
 
       - name: Upload pgTAP output
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: pgtap-output
           path: pgtap-output/

@@ -28,19 +28,23 @@ only against a disposable local Supabase stack.
 ## Commands
 
 ```bash
-npm ci                      # only supported install (lockfile committed)
+npm ci                      # Node 22 (.nvmrc); only supported install (lockfile committed)
 npm run dev                 # Vite dev server
-npm run typecheck           # tsc --noEmit
-npm test                    # Vitest (node env), src/**/*.test.{ts,tsx}
+npm run lint                # ESLint (flat config: typescript-eslint, react-hooks, jsx-a11y)
+npm run typecheck           # tsc --noEmit (src, scripts, e2e, configs)
+npm test                    # Vitest (node env; `// @vitest-environment jsdom` per file)
 npx vitest run src/lib/sqlImport.test.ts   # single file
+npm run test:coverage       # Vitest + v8 coverage; thresholds on src/lib/** in vite.config.ts
 npm run build               # tsc --noEmit && vite build
+npm run test:e2e            # Playwright (Chromium) against the built app on :4173
 npm run test:e2e:generate   # regenerate supabase/tests pack; commit the result
 supabase start && supabase db reset && supabase test db   # pgTAP E2E (needs Docker + Supabase CLI 3.1.0)
 ```
 
-Gate before every commit: `npm run typecheck && npm test && npm run build`. If you touch
+Gate before every commit: `npm run lint && npm run typecheck && npm test && npm run build`. If you touch
 `pgtap.ts` or `e2e/harness.ts`, also run `npm run test:e2e:generate` and commit the regenerated
-pack — CI fails on drift (`git diff --exit-code -- supabase/tests`).
+pack — CI fails on drift (`git status --porcelain -- supabase/tests` must be empty).
+If the local Chromium differs from the pinned Playwright, set `PLAYWRIGHT_CHROMIUM_PATH`.
 
 ## Rules
 
@@ -64,7 +68,6 @@ pack — CI fails on drift (`git diff --exit-code -- supabase/tests`).
   `demoState.test.ts`.
 - **Determinism:** pack generation, simulation and insights are pure functions of input
   (seeded, no `Date.now()`/`Math.random()` in outputs); pack hashes must stay stable.
-- `scripts/*.mts` is outside the tsconfig `include`; check generator changes by running it.
 - TypeScript `strict` with `noUnusedLocals`/`noUnusedParameters`; no `any`, no `@ts-ignore`.
 - Reuse existing UI primitives in `src/components/ui/` and helpers in `src/lib/` before adding
   new ones. No new runtime dependencies without a clear need.

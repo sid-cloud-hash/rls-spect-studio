@@ -71,6 +71,7 @@ export function Modal({ open, onClose, title, description, children, footer, siz
   if (!open) return null;
 
   return createPortal(
+    // eslint-disable-next-line jsx-a11y/no-static-element-interactions -- backdrop click is a mouse shortcut; Escape and the Close button cover keyboard users
     <div
       className="modal-backdrop"
       onMouseDown={(event) => {

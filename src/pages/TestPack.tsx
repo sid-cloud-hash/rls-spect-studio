@@ -402,6 +402,7 @@ export function TestPack() {
                   description="Review the cannot-generate reasons above. The README still lists the identities, exclusions and rollback behaviour."
                 />
               ) : activeFile ? (
+                // eslint-disable-next-line jsx-a11y/no-noninteractive-tabindex -- scrollable code must be keyboard-focusable (WCAG 2.1.1)
                 <pre className="test-pack__code" tabIndex={0} aria-label={`${tab} preview`}>
                   {activeFile.contents}
                 </pre>

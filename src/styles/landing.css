@@ -904,12 +904,12 @@
   border-top: 1px solid var(--line);
 }
 
-.workflow-steps > .reveal {
+.workflow-steps > li {
   display: flex;
   border-right: 1px solid var(--line);
 }
 
-.workflow-steps > .reveal:last-child {
+.workflow-steps > li:last-child {
   border-right: 0;
 }
 
@@ -2226,7 +2226,7 @@
     border-top: 0;
   }
 
-  .workflow-steps > .reveal {
+  .workflow-steps > li {
     border-right: 0;
     border-top: 1px solid var(--line);
   }

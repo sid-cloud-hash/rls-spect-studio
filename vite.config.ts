@@ -41,5 +41,14 @@ export default defineConfig({
   test: {
     environment: 'node',
     include: ['src/**/*.test.{ts,tsx}'],
+    coverage: {
+      provider: 'v8',
+      include: ['src/**'],
+      reporter: ['text-summary', 'html'],
+      // Slightly below measured src/lib coverage (v1.0.0: 84.2 / 77.9 / 95.4 / 87.6) to catch regressions.
+      thresholds: {
+        'src/lib/**': { statements: 83, branches: 76, functions: 94, lines: 86 },
+      },
+    },
   },
 });
