@@ -363,7 +363,7 @@ export function Reports() {
 
               <section className="report-section" aria-labelledby="report-results-heading">
                 <h3 id="report-results-heading">Results by scenario</h3>
-                <div className="table-scroll">
+                <div className="table-scroll" role="region" aria-label="Scrollable table" tabIndex={0}>
                   <table className="report-table">
                     <thead>
                       <tr>

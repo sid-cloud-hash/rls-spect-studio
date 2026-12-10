@@ -299,7 +299,7 @@ export function Docs() {
               checks. Review items are unconfirmed and excluded from the denominator, as are
               not-tested and privileged rows. A zero denominator shows “—” rather than 0%.
             </p>
-            <div className="table-scroll">
+            <div className="table-scroll" role="region" aria-label="Scrollable table" tabIndex={0}>
               <table className="data doc-table">
                 <thead>
                   <tr>

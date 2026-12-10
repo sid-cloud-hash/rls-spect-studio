@@ -45,9 +45,9 @@ export default defineConfig({
       provider: 'v8',
       include: ['src/**'],
       reporter: ['text-summary', 'html'],
-      // Slightly below measured src/lib coverage (v1.0.0: 84.2 / 77.9 / 95.4 / 87.6) to catch regressions.
+      // Slightly below measured src/lib coverage (85.2 / 79.3 / 96.5 / 88.5) to catch regressions.
       thresholds: {
-        'src/lib/**': { statements: 83, branches: 76, functions: 94, lines: 86 },
+        'src/lib/**': { statements: 85, branches: 79, functions: 96, lines: 88 },
       },
     },
   },

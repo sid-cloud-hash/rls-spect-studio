@@ -459,7 +459,7 @@ export function VerifiedReports({
 
               <section className="report-section" aria-labelledby="verified-assertions-heading">
                 <h3 id="verified-assertions-heading">Assertions</h3>
-                <div className="table-scroll">
+                <div className="table-scroll" role="region" aria-label="Scrollable table" tabIndex={0}>
                   <table className="data report-table">
                     <thead>
                       <tr>
@@ -494,7 +494,7 @@ export function VerifiedReports({
                     scenario-level conclusions can be drawn.
                   </p>
                 ) : (
-                  <div className="table-scroll">
+                  <div className="table-scroll" role="region" aria-label="Scrollable table" tabIndex={0}>
                     <table className="data report-table">
                       <thead>
                         <tr>

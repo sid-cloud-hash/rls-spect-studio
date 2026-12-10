@@ -299,7 +299,7 @@ export function TestPack() {
             </div>
           </div>
 
-          <div className="table-scroll test-pack__scenario-table">
+          <div className="table-scroll test-pack__scenario-table" role="region" aria-label="Scrollable table" tabIndex={0}>
             <table className="data">
               <caption className="sr-only">Scenario eligibility for the pgTAP export</caption>
               <thead>

@@ -221,6 +221,7 @@ export function PolicyInventory() {
       <div className="page">
         <EmptyState
           icon="search"
+          titleAs="h1"
           title="That imported inventory isn’t here"
           description="It may have been deleted or the demo was reset in this browser. Import migration files again to build a new static inventory."
           action={

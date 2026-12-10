@@ -18,6 +18,8 @@ export default tseslint.config(
       'react-hooks/preserve-manual-memoization': 'off',
       // Sanitizers deliberately match control characters in untrusted input.
       'no-control-regex': 'off',
+      // Scrollable regions (role="region") must be keyboard-focusable (WCAG 2.1.1, axe scrollable-region-focusable).
+      'jsx-a11y/no-noninteractive-tabindex': ['error', { roles: ['tabpanel', 'region'] }],
     },
   },
 );
