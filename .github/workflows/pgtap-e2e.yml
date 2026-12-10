@@ -65,6 +65,26 @@ jobs:
           set -o pipefail
           supabase test db 2>&1 | tee pgtap-output/pgtap-test-db.txt
 
+      # Mutation check: the same pack against the same table with RLS switched off must fail
+      # every deny assertion, otherwise a deny check could be passing vacuously.
+      - name: Disable RLS on the harness table
+        run: |
+          set -euo pipefail
+          container="$(docker ps --format '{{.Names}}' | grep -E '^supabase_db_' | head -n 1)"
+          rls="$(docker exec "$container" psql -U postgres -d postgres -v ON_ERROR_STOP=1 -qAt \
+            -c 'alter table public.tasks disable row level security' \
+            -c "select relrowsecurity from pg_class where oid = 'public.tasks'::regclass")"
+          test "$rls" = f || { echo "RLS still enabled on public.tasks: $rls"; exit 1; }
+          echo "RLS disabled on public.tasks"
+
+      # Failures are expected here; the next step checks exactly which ones. --debug makes
+      # pg_prove verbose so every `ok`/`not ok` line is in the output, not just a summary.
+      - name: Run pgTAP tests with RLS disabled (expected to fail)
+        run: supabase test db --debug > pgtap-output/pgtap-rls-disabled.txt 2>&1 || true
+
+      - name: Check every deny assertion fails with RLS disabled
+        run: node scripts/check-rls-mutation.mjs pgtap-output/pgtap-rls-disabled.txt
+
       - name: Stop local stack
         if: always()
         run: supabase stop --no-backup

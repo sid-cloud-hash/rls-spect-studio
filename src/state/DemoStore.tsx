@@ -116,20 +116,40 @@ export function DemoProvider({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     const onStorage = (event: StorageEvent) => {
+      // A null value is a reset in another tab; its follow-up write carries the fresh state.
       if (event.key !== STORAGE_KEY || event.newValue === null) return;
+      const raw = event.newValue;
       let next: DemoState | null = null;
       try {
-        next = normalizeState(JSON.parse(event.newValue));
+        next = normalizeState(JSON.parse(raw));
       } catch {
-        /* another tab wrote something unreadable; keep this tab's state */
+        /* unparseable — handled below */
       }
-      if (!next) return;
-      fromOtherTab.current = next;
-      setState(next);
+      if (next) {
+        // The key now holds readable data, so this tab may save over it again.
+        writesBlocked.current = false;
+        fromOtherTab.current = next;
+        setState(next);
+        return;
+      }
+      if (writesBlocked.current) return;
+      // Another tab (e.g. a newer version) wrote data this version cannot read: keep a copy
+      // and stop saving, so this tab's next save or page-hide flush cannot overwrite it.
+      writesBlocked.current = true;
+      const { recovery } = loadPersistedState({
+        getItem: () => raw,
+        setItem: (key, value) => window.localStorage.setItem(key, value),
+      });
+      pushToast(
+        recovery?.backupKey
+          ? `Another tab saved workbench data this version cannot read. A copy was kept in local storage under “${recovery.backupKey}”, and this tab has stopped saving so it does not overwrite it.`
+          : 'Another tab saved workbench data this version cannot read or back up. This tab has stopped saving so the data stays untouched. Resetting the demo in Settings discards it and starts saving again.',
+        'error',
+      );
     };
     window.addEventListener('storage', onStorage);
     return () => window.removeEventListener('storage', onStorage);
-  }, []);
+  }, [pushToast]);
 
   useEffect(() => {
     nextRunRef.current = Math.max(nextRunRef.current, state.nextRunNumber);

@@ -88,4 +88,52 @@ describe('DemoProvider persistence', () => {
     });
     expect(screen.getByTestId('projects').textContent).toContain('Renamed in another tab');
   });
+
+  it.each([
+    ['a newer schema version', JSON.stringify({ ...createInitialState(), schemaVersion: 999 })],
+    ['corrupt JSON', '{not json'],
+  ])('backs up %s written by another tab and stops saving over it', (_label, foreign) => {
+    renderStore();
+    fireEvent.click(screen.getByRole('button', { name: 'Create' })); // a save is now pending
+    window.localStorage.setItem(STORAGE_KEY, foreign);
+    act(() => {
+      window.dispatchEvent(new StorageEvent('storage', { key: STORAGE_KEY, newValue: foreign }));
+    });
+    const backupKeys = Object.keys(window.localStorage).filter((key) =>
+      key.startsWith(`${STORAGE_KEY}:backup-`),
+    );
+    expect(backupKeys).toHaveLength(1);
+    expect(window.localStorage.getItem(backupKeys[0]!)).toBe(foreign);
+    expect(screen.getByRole('alert').textContent).toContain(backupKeys[0]);
+
+    window.dispatchEvent(new Event('pagehide'));
+    fireEvent.click(screen.getByRole('button', { name: 'Create' }));
+    window.dispatchEvent(new Event('pagehide'));
+    expect(window.localStorage.getItem(STORAGE_KEY)).toBe(foreign);
+  });
+
+  it('resumes saving once another tab writes readable state again', () => {
+    renderStore();
+    act(() => {
+      window.dispatchEvent(new StorageEvent('storage', { key: STORAGE_KEY, newValue: '{not json' }));
+    });
+    const readable = JSON.stringify(createInitialState());
+    act(() => {
+      window.dispatchEvent(new StorageEvent('storage', { key: STORAGE_KEY, newValue: readable }));
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Create' }));
+    window.dispatchEvent(new Event('pagehide'));
+    expect(window.localStorage.getItem(STORAGE_KEY)).toContain('Probe project');
+  });
+
+  it('ignores a key removal from another tab without blocking saves', () => {
+    renderStore();
+    act(() => {
+      window.dispatchEvent(new StorageEvent('storage', { key: STORAGE_KEY, newValue: null }));
+    });
+    expect(screen.queryByRole('alert')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Create' }));
+    window.dispatchEvent(new Event('pagehide'));
+    expect(window.localStorage.getItem(STORAGE_KEY)).toContain('Probe project');
+  });
 });
