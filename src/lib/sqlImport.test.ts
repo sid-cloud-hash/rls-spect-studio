@@ -513,6 +513,46 @@ describe('migration inventory', () => {
     expect(inventory.statements[1].status).toBe('parsed');
   });
 
+  it('resolves unqualified names to the first search_path schema, per file', () => {
+    const app = [
+      'SET search_path TO "$user", app, public;',
+      'CREATE TABLE todos (id uuid PRIMARY KEY);',
+      'ALTER TABLE todos ENABLE ROW LEVEL SECURITY;',
+      'CREATE POLICY own ON todos FOR SELECT USING (true);',
+      "SELECT pg_catalog.set_config('search_path', 'pg_catalog, \"Billing\", public', false);",
+      'CREATE TABLE invoices (id uuid PRIMARY KEY);',
+      'SET LOCAL search_path = pg_temp, \'Mixed\';',
+      'CREATE TABLE notes (id uuid PRIMARY KEY);',
+      'RESET search_path;',
+      'CREATE TABLE plain (id uuid PRIMARY KEY);',
+      'SET search_path TO app;',
+      'DROP TABLE plain;',
+    ].join('\n');
+    const result = parseMigrationFiles([file(app), file('CREATE TABLE later (id uuid);', '002_next.sql')]);
+    const inventory = result.inventory!;
+    expect(inventory.tables.map((item) => item.displayName).sort()).toEqual(
+      ['Billing.invoices', 'Mixed.notes', 'app.todos', 'later', 'plain'].sort(),
+    );
+    const todos = tableByName(inventory, 'app.todos');
+    expect(todos.rls).toBe('enabled');
+    expect(todos.policies.map((policy) => policy.name)).toEqual(['own']);
+    // DROP TABLE plain under search_path app targets app.plain, which does not exist.
+    expect(inventory.warnings.some((warning) => warning.includes('DROP TABLE app.plain'))).toBe(true);
+    expect(inventory.statements.filter((item) => item.kind === 'SET')[0]?.status).toBe('parsed');
+  });
+
+  it('warns and keeps the current schema when search_path is not a literal', () => {
+    const inventory = parse(
+      [
+        'SET search_path TO app;',
+        "SELECT set_config('search_path', current_setting('app.path'), false);",
+        'CREATE TABLE todos (id uuid PRIMARY KEY);',
+      ].join('\n'),
+    );
+    expect(inventory.tables.map((item) => item.displayName)).toEqual(['app.todos']);
+    expect(inventory.warnings.some((warning) => warning.includes('non-literal'))).toBe(true);
+  });
+
   it('parses FORCE / NO FORCE RLS and treats OWNER TO as a no-op (pg_dump output)', () => {
     const inventory = parse(
       [

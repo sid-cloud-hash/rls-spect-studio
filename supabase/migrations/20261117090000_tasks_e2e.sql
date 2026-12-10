@@ -30,3 +30,7 @@ create policy tasks_delete_own on public.tasks
   using (owner_id = auth.uid());
 
 grant select, insert, update, delete on table public.tasks to authenticated;
+
+-- Explicit anon grants so the anon deny checks can only pass through RLS (no anon
+-- policy exists, so RLS denies by default), never through a missing privilege.
+grant select, insert on table public.tasks to anon;

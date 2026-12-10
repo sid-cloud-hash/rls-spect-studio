@@ -80,10 +80,14 @@ interface QualifiedName {
   next: number;
 }
 
-function readQualifiedName(tokens: SqlToken[], index: number): QualifiedName | null {
+function readQualifiedName(
+  tokens: SqlToken[],
+  index: number,
+  defaultSchema = 'public',
+): QualifiedName | null {
   const first = tokens[index];
   if (!first || (first.kind !== 'word' && first.kind !== 'identifier')) return null;
-  let schema = 'public';
+  let schema = defaultSchema;
   let nameToken = first;
   let next = index + 1;
   if (isPunct(tokens[next], '.')) {
@@ -319,6 +323,34 @@ function applyPrimaryKey(table: MutableTable, primaryKey: string[]): boolean {
   return true;
 }
 
+/** The schema an unqualified CREATE uses: the first path entry, skipping "$user" and system schemas. */
+function firstSearchSchema(names: string[]): string {
+  return (
+    names.find(
+      (name) => name !== '' && name !== '$user' && name !== 'pg_catalog' && !name.startsWith('pg_temp'),
+    ) ?? 'public'
+  );
+}
+
+/** Unescapes a plain '...' literal token; null for E'', dollar-quoted or other tokens. */
+function plainStringValue(token: SqlToken | undefined): string | null {
+  if (token?.kind !== 'string' || !token.value.startsWith("'") || !token.value.endsWith("'")) return null;
+  return token.value.slice(1, -1).replace(/''/g, "'");
+}
+
+/**
+ * set_config's list syntax: comma-separated, "quoted" names kept exactly, others lowercased.
+ * shortcut: a quoted name containing a comma is split; upgrade to a quote-aware scan if that appears.
+ */
+function splitSearchPathList(value: string): string[] {
+  return value.split(',').map((part) => {
+    const name = part.trim();
+    return name.length >= 2 && name.startsWith('"') && name.endsWith('"')
+      ? name.slice(1, -1).replace(/""/g, '"')
+      : name.toLowerCase();
+  });
+}
+
 function displayNameFor(schema: string, name: string): string {
   return schema === 'public' ? name : `${schema}.${name}`;
 }
@@ -384,6 +416,9 @@ export function parseMigrationFiles(files: MigrationFileInput[]): ParseMigration
 
   const tables = new Map<string, MutableTable>();
   const policyEvents: ImportedPolicyEvent[] = [];
+  // Schema for unqualified table names; follows search_path statements and resets per file.
+  // shortcut: lookups use only this schema, not PostgreSQL's per-schema search; a miss surfaces as an incomplete-migration warning.
+  let searchSchema = 'public';
   const statements: ImportedStatement[] = [];
 
   const ensureTable = (schema: string, name: string, location: SourceLocation): MutableTable => {
@@ -444,7 +479,7 @@ export function parseMigrationFiles(files: MigrationFileInput[]): ParseMigration
     if (isWord(tokens[index], 'IF') && isWord(tokens[index + 1], 'NOT') && isWord(tokens[index + 2], 'EXISTS')) {
       index += 3;
     }
-    const qualified = readQualifiedName(tokens, index);
+    const qualified = readQualifiedName(tokens, index, searchSchema);
     if (!qualified) {
       record(statement, 'CREATE TABLE', 'warning', 'Could not read the table name.');
       return;
@@ -544,7 +579,7 @@ export function parseMigrationFiles(files: MigrationFileInput[]): ParseMigration
     let index = 2;
     if (isWord(tokens[index], 'IF') && isWord(tokens[index + 1], 'EXISTS')) index += 2;
     if (isWord(tokens[index], 'ONLY')) index += 1;
-    const qualified = readQualifiedName(tokens, index);
+    const qualified = readQualifiedName(tokens, index, searchSchema);
     if (!qualified) {
       record(statement, 'ALTER TABLE', 'warning', 'Could not read the table name.');
       return;
@@ -704,7 +739,7 @@ export function parseMigrationFiles(files: MigrationFileInput[]): ParseMigration
       return;
     }
     index += 1;
-    const qualified = readQualifiedName(tokens, index);
+    const qualified = readQualifiedName(tokens, index, searchSchema);
     if (!qualified) {
       record(statement, 'CREATE POLICY', 'warning', `Policy ${policyName} has no readable target table.`);
       return;
@@ -854,7 +889,7 @@ export function parseMigrationFiles(files: MigrationFileInput[]): ParseMigration
       return;
     }
     index += 1;
-    const qualified = readQualifiedName(tokens, index);
+    const qualified = readQualifiedName(tokens, index, searchSchema);
     if (!qualified) {
       record(statement, 'ALTER POLICY', 'warning', `Policy ${policyName} has no readable target table.`);
       return;
@@ -1006,7 +1041,7 @@ export function parseMigrationFiles(files: MigrationFileInput[]): ParseMigration
       return;
     }
     index += 1;
-    const qualified = readQualifiedName(tokens, index);
+    const qualified = readQualifiedName(tokens, index, searchSchema);
     if (!qualified) {
       record(statement, 'DROP POLICY', 'warning', `Policy ${policyName} has no readable target table.`);
       return;
@@ -1062,7 +1097,7 @@ export function parseMigrationFiles(files: MigrationFileInput[]): ParseMigration
     const notes: string[] = [];
     let needsReview = false;
     for (;;) {
-      const qualified = readQualifiedName(tokens, index);
+      const qualified = readQualifiedName(tokens, index, searchSchema);
       if (!qualified) {
         needsReview = true;
         break;
@@ -1120,7 +1155,76 @@ export function parseMigrationFiles(files: MigrationFileInput[]): ParseMigration
     record(statement, 'DO', 'unsupported', 'DO block is not executed or modelled; tables it names need review.');
   };
 
+  /** Path entries, or null when the value is not a literal the importer can read. */
+  const applySearchPath = (statement: SqlStatement, kind: string, names: string[] | null) => {
+    if (names === null) {
+      record(statement, kind, 'warning', `search_path is not a literal; unqualified names still resolve to ${searchSchema}.`);
+      warnings.push(
+        `${statement.file}:${statement.line}: search_path is set to a non-literal value; unqualified table names still resolve to ${searchSchema} — needs review.`,
+      );
+      return;
+    }
+    searchSchema = firstSearchSchema(names);
+    record(statement, kind, 'parsed', `search_path set; unqualified table names resolve to ${searchSchema}.`);
+  };
+
+  /**
+   * SET [LOCAL | SESSION] search_path {TO | =} ..., RESET search_path and
+   * SELECT [pg_catalog.]set_config('search_path', '...', ...). False for anything else.
+   */
+  const parseSearchPath = (statement: SqlStatement, tokens: SqlToken[]): boolean => {
+    if (isWord(tokens[0], 'RESET')) {
+      if (!isWord(tokens[1], 'SEARCH_PATH') || tokens.length !== 2) return false;
+      applySearchPath(statement, 'RESET', ['public']);
+      return true;
+    }
+    if (isWord(tokens[0], 'SET')) {
+      let index = isWord(tokens[1], 'LOCAL') || isWord(tokens[1], 'SESSION') ? 2 : 1;
+      if (!isWord(tokens[index], 'SEARCH_PATH')) return false;
+      index += 1;
+      if (!isWord(tokens[index], 'TO') && !isPunct(tokens[index], '=')) {
+        applySearchPath(statement, 'SET', null);
+        return true;
+      }
+      index += 1;
+      if (isWord(tokens[index], 'DEFAULT') && tokens.length === index + 1) {
+        applySearchPath(statement, 'SET', ['public']);
+        return true;
+      }
+      const names: string[] = [];
+      for (; index < tokens.length; index += 2) {
+        const token = tokens[index];
+        const literal = plainStringValue(token);
+        if (literal !== null) names.push(literal);
+        else if (token.kind === 'word' || token.kind === 'identifier') names.push(normalizeName(token));
+        else break;
+        if (index + 1 < tokens.length && !isPunct(tokens[index + 1], ',')) break;
+      }
+      applySearchPath(statement, 'SET', index >= tokens.length && names.length > 0 ? names : null);
+      return true;
+    }
+    if (!isWord(tokens[0], 'SELECT')) return false;
+    let index = 1;
+    if (isWord(tokens[1], 'PG_CATALOG') && isPunct(tokens[2], '.')) index = 3;
+    if (
+      !isWord(tokens[index], 'SET_CONFIG') ||
+      !isPunct(tokens[index + 1], '(') ||
+      plainStringValue(tokens[index + 2])?.toLowerCase() !== 'search_path' ||
+      !isPunct(tokens[index + 3], ',')
+    ) {
+      return false;
+    }
+    const value = plainStringValue(tokens[index + 4]);
+    applySearchPath(
+      statement,
+      'SELECT SET_CONFIG',
+      value !== null && isPunct(tokens[index + 5], ',') ? splitSearchPathList(value) : null,
+    );
+    return true;
+  };
+
   for (const { statements: fileStatements } of split) {
+    searchSchema = 'public';
     for (const statement of fileStatements) {
       const tokens = tokenizeStatement(statement.text, statement.line);
       const first = tokens[0];
@@ -1146,6 +1250,8 @@ export function parseMigrationFiles(files: MigrationFileInput[]): ParseMigration
         parseDropTable(statement, tokens);
       } else if (firstWord === 'DO') {
         parseDoBlock(statement);
+      } else if (['SET', 'RESET', 'SELECT'].includes(firstWord) && parseSearchPath(statement, tokens)) {
+        // search_path handled.
       } else if (['BEGIN', 'COMMIT', 'ROLLBACK'].includes(firstWord)) {
         record(statement, firstWord, 'parsed', 'Transaction control (not analysed).');
       } else {

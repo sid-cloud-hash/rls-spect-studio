@@ -18,8 +18,8 @@
 
 1. Docker and the Supabase CLI are installed locally.
 2. The local database schema matches the migration files named in this pack.
-3. The `authenticated` role has the table privileges required by the scenarios (SELECT,
-   INSERT, UPDATE, DELETE). Missing grants make tests fail; they never make a denied
+3. The `authenticated` role (and `anon`, for anon checks) has the table privileges
+   required by the scenarios (SELECT, INSERT, UPDATE, DELETE). Missing grants make tests fail; they never make a denied
    check pass: a denied INSERT must raise SQLSTATE `42501` **and** PostgreSQL's exact
    row-level security message (`new row violates row-level security policy for table
    "<table>"`), which a missing GRANT (`permission denied for table ...`) does not
@@ -34,22 +34,28 @@
 - Suite: E2E task isolation (`suite-e2e-tasks`)
 - Inventory imported at: 2026-11-17T00:00:00.000Z
 - Source files: `20261117090000_tasks_e2e.sql`
-- Scenario IDs: `e2e-case-a`, `e2e-case-b`, `e2e-case-c`, `e2e-case-d`, `e2e-case-e`, `e2e-case-f`, `e2e-case-g`
-- Generated assertions: 7
+- Scenario IDs: `e2e-case-a`, `e2e-case-b`, `e2e-case-c`, `e2e-case-d`, `e2e-case-e`, `e2e-case-f`, `e2e-case-g`, `e2e-case-h`, `e2e-case-i`, `e2e-case-j`
+- Generated assertions: 10
 
 ## Test identities
 
 The tests use the JWT subject claim, not user-editable metadata. Each authenticated block
-sets `role` and `request.jwt.claim.sub` inside the transaction, then resets both.
+sets `role` and `request.jwt.claim.sub` inside the transaction, then resets both. An
+anonymous block resets the subject claim and runs `set local role anon`, so
+`auth.uid()` is null.
 
 | Identity | JWT `sub` | Notes |
 | --- | --- | --- |
 | User A · Ana Ruiz (`user-a`) | `8f2a0000-0000-4000-8000-0000000000a1` | Signed in as customer 8f2a… and owns the demo records. |
 | User B · Ben Ito (`user-b`) | `51c90000-0000-4000-8000-0000000000b1` | Signed in as customer 51c9… and must not see Ana’s rows. |
+| Anon visitor (`anon`) | none (role `anon`, subject claim cleared) | No JWT. Only explicitly public policy paths should respond. |
 
-`anon` and `service_role` are never used to claim an RLS result:
-- `anon` checks are excluded unless anonymous table grants are known from the import; they
-  are not in this pack.
+`anon` and `service_role` are never used to claim a permitted RLS result:
+- `anon` checks are generated only as **deny** checks. A denied SELECT must return no
+  fixture row, a denied UPDATE or DELETE must affect no row, and a denied INSERT must raise
+  the exact row-level security message. If `anon` lacks the table GRANT, PostgreSQL raises
+  `permission denied for table ...` and the assertion errors or fails — never a pass.
+  Permitted (allow) `anon` checks are excluded.
 - `service_role` bypasses RLS (BYPASSRLS), so any check under that role is excluded as
   not applicable rather than reported as a pass.
 
@@ -64,21 +70,29 @@ Auth users created in the transaction:
 Fixture rows inserted:
 - tasks: id `4637c8a6-6e4d-474a-86f4-d76376c4d717`, owner `8f2a0000-0000-4000-8000-0000000000a1` — one deterministic isolated row.
 
+Fixture values are placeholders: `'fixture'` (cut to the declared `varchar(n)` /
+`char(n)` length), `1`, `false`, `now()`, `'{}'` and deterministic UUIDs. CHECK,
+UNIQUE and exclusion constraints, domains and triggers are not read from the import; a
+fixture that violates one makes the file error, which is a failure, never a pass.
+
 All fixture IDs are deterministic for this scenario set. Existing rows are not updated or
 deleted. `auth.users` inserts use `on conflict (id) do nothing` so a local user with the
 same ID is left untouched.
 
 ## Expected results
 
-Every **deny** check is a **cross-user deny**: the fixture row (or inserted row) belongs to
-a different user than the acting identity, so it proves cross-user isolation only — not
-that the acting user is denied on their own rows.
+Every **deny** check is a **cross-user deny** or an **anonymous deny**: the fixture row (or
+inserted row) belongs to a different user than the acting identity, or the acting role is
+`anon` with no JWT subject, so it proves isolation only — not that the acting user is
+denied on their own rows.
 
-A permitted INSERT or UPDATE reads the row back (`RETURNING` / `WHERE`), which
+A permitted INSERT, UPDATE or DELETE reads the row (`RETURNING` / `WHERE`), which
 PostgreSQL also checks against SELECT policies, so those checks are generated only when an
 owner SELECT policy is present. A permitted UPDATE also asserts that moving the row to
 another user (an ownership change) is rejected by WITH CHECK (or by USING when the policy
-has no WITH CHECK).
+has no WITH CHECK). A permitted DELETE must remove exactly the owner row inside a PL/pgSQL
+block; a sentinel exception then rolls the delete back so later assertions still see the
+fixture, and any other error fails the check.
 
 | Scenario | Table | Operation | Test identity | Expected |
 | --- | --- | --- | --- | --- |
@@ -89,6 +103,9 @@ has no WITH CHECK).
 | e2e-case-e | tasks | UPDATE | user-a | allow |
 | e2e-case-f | tasks | UPDATE | user-b | deny |
 | e2e-case-g | tasks | DELETE | user-b | deny |
+| e2e-case-h | tasks | SELECT | anon | deny |
+| e2e-case-i | tasks | INSERT | anon | deny |
+| e2e-case-j | tasks | DELETE | user-a | allow |
 
 ## Cannot generate safely
 
@@ -110,9 +127,9 @@ _None._
 
 - Table or function grants, column privileges, triggers, defaults, constraints, or
   application-level authorization.
-- Policies that depend on custom claims, roles other than `authenticated`, joins, or
+- Policies that depend on custom claims, roles other than `authenticated` and `anon`, joins, or
   functions are not modelled and are excluded rather than guessed.
-- Anonymous access, service-role access, and any hosted or production environment.
+- Permitted anonymous access, service-role access, and any hosted or production environment.
 - A passing local run does not prove production is configured the same way.
 
 ## Recording actual output

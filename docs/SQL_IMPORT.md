@@ -106,6 +106,16 @@ Supported and inventoried:
   - Missing target → warning (unless `IF EXISTS`). The policy is removed from the table and the
     drop is recorded in the change history.
 - `BEGIN`, `COMMIT`, `ROLLBACK` — recorded as parsed no-ops.
+- `SET [LOCAL|SESSION] search_path {TO|=} a, b`, `SET search_path TO DEFAULT`,
+  `RESET search_path` and `SELECT [pg_catalog.]set_config('search_path', '<literal>', ...)` —
+  tracked per file in statement order (reset to `public` at the start of each file).
+  Unqualified table names in `CREATE/ALTER/DROP TABLE` and `CREATE/ALTER/DROP POLICY ... ON`
+  resolve to the first path entry other than `"$user"`, `pg_catalog` and `pg_temp`; an empty
+  path falls back to `public`. Lookups use only that first schema (PostgreSQL would search
+  every path entry), so a table that lives in a later path schema shows up as a missing-table
+  warning rather than a guess. A non-literal value (for example `set_config('search_path',
+  current_setting(...), ...)`) is a `needs review` warning and the previous schema is kept.
+  Unqualified `REFERENCES` targets still resolve to `public`.
 
 Explicitly **unsupported** (each becomes a statement-log entry with status `unsupported` plus a
 `file:line ... needs review` warning, and no table/policy is inferred):
@@ -113,7 +123,7 @@ Explicitly **unsupported** (each becomes a statement-log entry with status `unsu
 - `CREATE INDEX`, `CREATE VIEW`, `CREATE FUNCTION`, `CREATE TRIGGER`, `GRANT` / `REVOKE`,
   `ALTER TABLE ... ENABLE/DISABLE TRIGGER`, `ALTER TABLE ... DROP/RENAME COLUMN`,
   `COMMENT ON`, `DROP SCHEMA`, data statements (`INSERT`/`UPDATE`/`DELETE`),
-  `SET`, and any statement the whitelist does not recognise.
+  `SET` (other than `search_path`), and any statement the whitelist does not recognise.
 - `DO` blocks are never executed or modelled. When a `DO` body contains a DDL keyword (`policy`,
   `security`, `alter`, `create`, `drop`, `execute`, `grant`, `revoke`), every inventoried table
   whose name appears in the body is marked `columnsComplete: false` with a `needs review`

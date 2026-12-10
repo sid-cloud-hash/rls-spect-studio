@@ -5,14 +5,14 @@
 -- Suite: E2E task isolation
 -- Inventory imported at: 2026-11-17T00:00:00.000Z
 -- Source files: 20261117090000_tasks_e2e.sql
--- Scenario IDs: e2e-case-a, e2e-case-b, e2e-case-c, e2e-case-d, e2e-case-e, e2e-case-f, e2e-case-g
+-- Scenario IDs: e2e-case-a, e2e-case-b, e2e-case-c, e2e-case-d, e2e-case-e, e2e-case-f, e2e-case-g, e2e-case-h, e2e-case-i, e2e-case-j
 -- Versions: Supabase CLI 3.1.0, pgTAP 1.3.3 (verified 2026-11-17).
 
 begin;
 
 create extension if not exists pgtap with schema extensions;
 
-select plan(7);
+select plan(10);
 
 -- Fixtures run as the connection role before any role switch. The whole file rolls back.
 insert into auth.users (id, email)
@@ -116,6 +116,50 @@ select is_empty(
 select is_empty(
   $pgtap$delete from "public"."tasks" where "id" = '4637c8a6-6e4d-474a-86f4-d76376c4d717' returning 1$pgtap$,
   'Scenario e2e-case-g: a cross-user denied DELETE affects no row owned by another user.'
+);
+
+-- Anon visitor (anon)
+reset role;
+reset request.jwt.claim.sub;
+set local role anon;
+
+select is_empty(
+  $pgtap$select 1 from "public"."tasks" where "id" = '4637c8a6-6e4d-474a-86f4-d76376c4d717'$pgtap$,
+  'Scenario e2e-case-h: an anonymous (anon, no JWT subject) denied SELECT reveals no user-owned row.'
+);
+
+select throws_ok(
+  $pgtap$insert into "public"."tasks" ("id", "owner_id", "title") values ('67d42f19-af66-4f82-8ae6-6f694ad66f50', '8f2a0000-0000-4000-8000-0000000000a1', 'fixture')$pgtap$,
+  '42501',
+  'new row violates row-level security policy for table "tasks"',
+  'Scenario e2e-case-i: an anonymous (anon, no JWT subject) denied INSERT raises the row-level security violation (42501), not a missing GRANT.'
+);
+
+-- User A · Ana Ruiz (user-a)
+reset role;
+reset request.jwt.claim.sub;
+set local role authenticated;
+set local request.jwt.claim.sub = '8f2a0000-0000-4000-8000-0000000000a1';
+
+select lives_ok(
+  $pgtap$do $rls$
+declare
+  affected integer;
+begin
+  delete from "public"."tasks" where "id" = '4637c8a6-6e4d-474a-86f4-d76376c4d717';
+  get diagnostics affected = row_count;
+  if affected <> 1 then
+    raise exception 'permitted DELETE affected % rows, expected 1', affected;
+  end if;
+  raise exception using errcode = 'P0001', message = 'rlspect: roll back permitted DELETE';
+exception when sqlstate 'P0001' then
+  if sqlerrm <> 'rlspect: roll back permitted DELETE' then
+    raise;
+  end if;
+end
+$rls$
+$pgtap$,
+  'Scenario e2e-case-j: a permitted DELETE removes exactly the owner row (rolled back inside the check).'
 );
 
 reset role;

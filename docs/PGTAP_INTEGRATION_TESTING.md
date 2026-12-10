@@ -79,11 +79,12 @@ npm run test:e2e:generate
 ```
 
 The script parses `supabase/migrations/20261117090000_tasks_e2e.sql`, builds the imported project,
-suite and seven scenarios, calls `generateTestPack()`, and refuses to write anything unless:
+suite and ten scenarios (A–G ownership cases, H/I anon SELECT/INSERT denies, J permitted
+DELETE), calls `generateTestPack()`, and refuses to write anything unless:
 
 - status is `generated`,
 - no scenario was excluded,
-- exactly seven assertions were produced.
+- exactly one assertion per case (ten) was produced.
 
 Output is deterministic. CI regenerates the pack and fails if `git status --porcelain --
 supabase/tests` is not empty, so a committed file cannot drift from the generator.
@@ -127,7 +128,8 @@ the per-assertion TAP detail:
 This recording predates the current generator: it was made with `throws_ok(..., '42501', null,
 ...)` for case D and without the ownership-hijack check in case E. The committed pack has since
 been regenerated (exact RLS message, `lives_ok` hijack check, "cross-user" descriptions, still
-seven assertions) and is executed by CI; it has not been re-recorded here.
+seven assertions at the time; the pack now has ten, adding cases H–J) and is executed by CI; it
+has not been re-recorded here.
 
 Catalog check on the same database: `pg_class.relrowsecurity = true` for `public.tasks` and four
 policies (`tasks_select_own`, `tasks_insert_own`, `tasks_update_own`, `tasks_delete_own`).
@@ -211,23 +213,24 @@ ones most likely to appear in practice:
 | Code | Why the harness cannot test it |
 | --- | --- |
 | `privileged-role` | `service_role` bypasses RLS; a pass there proves nothing about RLS |
-| `anon-grants-unknown` | Anonymous grants are not in the static import, so a denial cannot be attributed to RLS |
+| `anon-allow-unsupported` | Only anon **deny** checks are generated; a permitted anon check would need literal public policies and known grants |
 | `owner-not-provable` / `owner-column-ambiguous` | The owner comparison is not provably `column = auth.uid()` |
 | `restrictive-policy` | A restrictive policy could deny an expected-allow case |
 | `deny-not-provable` | An applicable policy is not an owner comparison, so a cross-user fixture proves nothing |
-| `delete-allow-unsupported` | A permitted delete would remove a fixture other assertions rely on |
 | `columns-incomplete` / `fixture-column-unknown` / `foreign-key-unknown` | Fixtures cannot be built safely |
 
 Excluded scenarios stay visible in the pack README. They are never counted as passes, and the
-harness script fails if any of its seven intended cases is excluded.
+harness script fails if any of its ten intended cases is excluded.
 
 ## Known limitations
 
 - One table, one owner column, four permissive policies. Policies using joins, subqueries,
-  custom claims, roles other than `authenticated`, restrictive policies, triggers, or
+  custom claims, roles other than `authenticated` and `anon`, restrictive policies, triggers, or
   column-level privileges are outside the tested shapes.
-- Static import cannot prove grants. The harness migration grants privileges explicitly;
-  other projects must provide equivalent grants themselves.
+- Static import cannot prove grants. The harness migration grants privileges explicitly
+  (including `select, insert` to `anon`, so the anon deny cases H and I can only pass through
+  RLS default-deny); other projects must provide equivalent grants themselves. A missing
+  grant makes a check error or fail, never pass.
 - pgTAP comes from the local stack image (1.3.3 with CLI 3.1.0). Upgrading the CLI may change the
   pgTAP version, and the generated header records the version the generator targets.
 - The generated pack sets the acting identity with `set local request.jwt.claim.sub`; this was

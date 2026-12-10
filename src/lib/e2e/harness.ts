@@ -6,15 +6,15 @@ import type { Project, Scenario, Suite } from '../types';
 export const E2E_CREATED_AT = '2026-11-17T00:00:00.000Z';
 
 export interface E2eCase {
-  readonly key: 'A' | 'B' | 'C' | 'D' | 'E' | 'F' | 'G';
+  readonly key: 'A' | 'B' | 'C' | 'D' | 'E' | 'F' | 'G' | 'H' | 'I' | 'J';
   readonly operation: 'SELECT' | 'INSERT' | 'UPDATE' | 'DELETE';
-  readonly identityId: 'user-a' | 'user-b';
+  readonly identityId: 'user-a' | 'user-b' | 'anon';
   readonly expected: 'allow' | 'deny';
   readonly title: string;
 }
 
 /**
- * The seven ownership cases required for the disposable local harness.
+ * The ownership and anonymous-access cases for the disposable local harness.
  * The SQL is generated from these definitions by the real generateTestPack().
  */
 export const E2E_CASES: readonly E2eCase[] = [
@@ -67,6 +67,27 @@ export const E2E_CASES: readonly E2eCase[] = [
     expected: 'deny',
     title: 'U-B cannot delete a U-A row.',
   },
+  {
+    key: 'H',
+    operation: 'SELECT',
+    identityId: 'anon',
+    expected: 'deny',
+    title: 'anon cannot read a U-A row.',
+  },
+  {
+    key: 'I',
+    operation: 'INSERT',
+    identityId: 'anon',
+    expected: 'deny',
+    title: 'anon cannot insert a row owned by U-A.',
+  },
+  {
+    key: 'J',
+    operation: 'DELETE',
+    identityId: 'user-a',
+    expected: 'allow',
+    title: 'U-A deletes its own row (rolled back inside the check).',
+  },
 ];
 
 const SCENARIO_OBSERVATION = {
@@ -115,7 +136,7 @@ export function buildE2eHarness(fixture: { name: string; text: string }): E2eHar
     id: 'suite-e2e-tasks',
     projectId: project.id,
     name: 'E2E task isolation',
-    description: 'Seven cross-user ownership checks executed by supabase test db.',
+    description: 'Cross-user ownership and anonymous deny checks executed by supabase test db.',
     createdAt: E2E_CREATED_AT,
   };
 

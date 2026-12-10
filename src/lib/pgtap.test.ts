@@ -100,6 +100,15 @@ function packFor(scenarios: Scenario[], project = importedProject()) {
 
 const table = 'public.tasks';
 
+const ownerSqlTop = (policies: string[]) =>
+  [
+    'CREATE TABLE public.tasks (id uuid PRIMARY KEY, owner_id uuid NOT NULL);',
+    'ALTER TABLE public.tasks ENABLE ROW LEVEL SECURITY;',
+    ...policies,
+  ].join('\n');
+const oneAnon = (sql: string, operation: Operation) =>
+  packFor([scenario({ table, operation, identityId: 'anon', expected: 'deny' })], importedProject(sql));
+
 describe('pgTAP test pack generation', () => {
   it('generates authenticated RLS assertions inside one rollback transaction', () => {
     const scenarios = [
@@ -228,10 +237,10 @@ describe('pgTAP test pack generation', () => {
     expect(sql.match(/reset request\.jwt\.claim\.sub;/g)?.length).toBeGreaterThanOrEqual(3);
   });
 
-  it('excludes privileged and anonymous identities instead of faking a pass', () => {
+  it('excludes privileged identities and anon allow checks instead of faking a pass', () => {
     const scenarios = [
       scenario({ table, operation: 'SELECT', identityId: 'service-role', expected: 'allow' }),
-      scenario({ table, operation: 'SELECT', identityId: 'anon', expected: 'deny' }),
+      scenario({ table, operation: 'SELECT', identityId: 'anon', expected: 'allow' }),
     ];
 
     const pack = packFor(scenarios);
@@ -246,8 +255,56 @@ describe('pgTAP test pack generation', () => {
     expect(privileged?.reason).toMatch(/not applicable|excluded/i);
 
     const anon = pack.excluded.find((item) => item.scenarioId === scenarios[1].id);
-    expect(anon?.code).toBe('anon-grants-unknown');
-    expect(anon?.reason).toMatch(/grant|privilege/i);
+    expect(anon?.code).toBe('anon-allow-unsupported');
+  });
+
+  it('generates anon deny checks as role anon with no JWT subject', () => {
+    const scenarios = (['SELECT', 'INSERT', 'UPDATE', 'DELETE'] as const).map((operation) =>
+      scenario({ id: `anon-${operation}`, table, operation, identityId: 'anon', expected: 'deny' }),
+    );
+    const pack = packFor(scenarios);
+    expect(pack.excluded).toEqual([]);
+    expect(pack.generated).toHaveLength(4);
+    const sql = pack.sqlFile?.contents ?? '';
+    expect(sql).toContain('-- Anon visitor (anon)\nreset role;\nreset request.jwt.claim.sub;\nset local role anon;\n');
+    expect(sql).not.toContain('set local request.jwt.claim.sub');
+    expect(sql).not.toContain('undefined');
+    expect(sql).toContain('select plan(4);');
+    // The fixture row belongs to a real user, so an empty result is an RLS denial.
+    expect(sql).toContain(`'${IDENTITY_UUIDS['user-a']}'`);
+    const [select, insert, update, del] = pack.generated.map((item) => item.assertion);
+    expect(select).toContain('is_empty(');
+    expect(insert).toContain(
+      `throws_ok(\n  $pgtap$insert into "public"."tasks" ("id", "owner_id", "title") values (`,
+    );
+    expect(insert).toContain(`'42501',\n  'new row violates row-level security policy for table "tasks"',`);
+    expect(insert).not.toContain('returning');
+    expect(update).toMatch(/is_empty\(\n {2}\$pgtap\$update .* returning 1\$pgtap\$/);
+    expect(del).toMatch(/is_empty\(\n {2}\$pgtap\$delete from .* returning 1\$pgtap\$/);
+    for (const item of pack.generated) expect(item.assertion).toContain('anonymous (anon, no JWT subject) denied');
+
+    const readme = pack.readme.contents;
+    expect(readme).toContain('| Anon visitor (`anon`) | none (role `anon`, subject claim cleared) |');
+    expect(readme).toContain('permission denied for table');
+    expect(readme).not.toContain('undefined');
+  });
+
+  it('applies only anon/public policies to anon and refuses non-owner anon policies', () => {
+    const authOnlyOpen = ownerSqlTop([
+      'CREATE POLICY open ON public.tasks FOR SELECT TO authenticated USING (true);',
+      'CREATE POLICY own ON public.tasks FOR UPDATE TO authenticated USING (owner_id = auth.uid());',
+    ]);
+    expect(oneAnon(authOnlyOpen, 'SELECT').generated).toHaveLength(1);
+    const anonOpen = ownerSqlTop([
+      'CREATE POLICY own ON public.tasks FOR SELECT TO authenticated USING (owner_id = auth.uid());',
+      'CREATE POLICY open ON public.tasks FOR SELECT TO anon USING (true);',
+    ]);
+    expect(oneAnon(anonOpen, 'SELECT').excluded[0]?.code).toBe('deny-not-provable');
+    const publicOpen = ownerSqlTop([
+      'CREATE POLICY own ON public.tasks FOR SELECT TO authenticated USING (owner_id = auth.uid());',
+      'CREATE POLICY open ON public.tasks FOR INSERT WITH CHECK (true);',
+    ]);
+    expect(oneAnon(publicOpen, 'INSERT').excluded[0]?.code).toBe('deny-not-provable');
   });
 
   it('reports cannot-generate reasons for incomplete or ambiguous schemas', () => {
@@ -341,12 +398,40 @@ describe('pgTAP test pack generation', () => {
     expect(insertDeny).toContain('throws_ok(');
   });
 
-  it('does not generate DELETE allow checks that would invalidate later fixtures', () => {
+  it('generates DELETE allow checks that roll the delete back with a sentinel', () => {
     const pack = packFor([
-      scenario({ table, operation: 'DELETE', identityId: 'user-a', expected: 'allow' }),
+      scenario({ id: 'del', table, operation: 'DELETE', identityId: 'user-a', expected: 'allow' }),
+      scenario({ id: 'sel', table, operation: 'SELECT', identityId: 'user-a', expected: 'allow' }),
     ]);
-    expect(pack.generated).toEqual([]);
-    expect(pack.excluded[0].code).toBe('delete-allow-unsupported');
+    expect(pack.excluded).toEqual([]);
+    const [del] = pack.generated.map((item) => item.assertion);
+    const row = pack.sqlFile?.contents.match(/insert into "public"\."tasks" \("id"[^)]*\) values \('([0-9a-f-]+)'/)?.[1];
+    expect(row).toBeDefined();
+    expect(del).toBe(
+      [
+        'select lives_ok(',
+        '  $pgtap$do $rls$',
+        'declare',
+        '  affected integer;',
+        'begin',
+        `  delete from "public"."tasks" where "id" = '${row}';`,
+        '  get diagnostics affected = row_count;',
+        '  if affected <> 1 then',
+        "    raise exception 'permitted DELETE affected % rows, expected 1', affected;",
+        '  end if;',
+        "  raise exception using errcode = 'P0001', message = 'rlspect: roll back permitted DELETE';",
+        "exception when sqlstate 'P0001' then",
+        "  if sqlerrm <> 'rlspect: roll back permitted DELETE' then",
+        '    raise;',
+        '  end if;',
+        'end',
+        '$rls$',
+        '$pgtap$,',
+        "  'Scenario del: a permitted DELETE removes exactly the owner row (rolled back inside the check).'",
+        ');',
+      ].join('\n'),
+    );
+    expect(pack.sqlFile?.contents.match(/Scenario del:/g)).toHaveLength(1);
   });
 
   it('is deterministic and ships no secrets or database URLs', () => {
@@ -451,6 +536,16 @@ describe('pgTAP generator: PostgreSQL RLS semantics', () => {
     expect(one(writeOnly, 'INSERT', 'allow').excluded[0]?.code).toBe('select-visibility-unproven');
     expect(one(writeOnly, 'UPDATE', 'allow').excluded[0]?.code).toBe('select-visibility-unproven');
     expect(one(writeOnly, 'INSERT', 'deny').generated).toHaveLength(1);
+    const deleteOnly = ownerSql([
+      'CREATE POLICY d ON public.tasks FOR DELETE TO authenticated USING (owner_id = auth.uid());',
+    ]);
+    expect(one(deleteOnly, 'DELETE', 'allow').excluded[0]?.code).toBe('select-visibility-unproven');
+    const restrictiveDelete = ownerSql([
+      'CREATE POLICY s ON public.tasks FOR SELECT TO authenticated USING (owner_id = auth.uid());',
+      'CREATE POLICY d ON public.tasks FOR DELETE TO authenticated USING (owner_id = auth.uid());',
+      'CREATE POLICY r ON public.tasks AS RESTRICTIVE FOR DELETE TO authenticated USING (true);',
+    ]);
+    expect(one(restrictiveDelete, 'DELETE', 'allow').excluded[0]?.code).toBe('restrictive-policy');
 
     const restrictiveSelect = ownerSql([
       'CREATE POLICY s ON public.tasks FOR SELECT TO authenticated USING (owner_id = auth.uid());',
@@ -458,6 +553,31 @@ describe('pgTAP generator: PostgreSQL RLS semantics', () => {
       'CREATE POLICY i ON public.tasks FOR INSERT TO authenticated WITH CHECK (owner_id = auth.uid());',
     ]);
     expect(one(restrictiveSelect, 'INSERT', 'allow').excluded[0]?.code).toBe('select-visibility-unproven');
+  });
+
+  it('fits text fixtures to declared varchar/char lengths and refuses array columns', () => {
+    const select = ['CREATE POLICY s ON public.tasks FOR SELECT TO authenticated USING (owner_id = auth.uid());'];
+    const sized = one(
+      ownerSql(select, ', code varchar(3) NOT NULL, tag character varying (2) NOT NULL, flag char(1) NOT NULL, note character(12) NOT NULL'),
+      'SELECT',
+      'allow',
+    );
+    expect(sized.excluded).toEqual([]);
+    expect(sized.sqlFile?.contents).toMatch(/\("id", "owner_id", "code", "tag", "flag", "note"\) values \('[^']+', '[^']+', 'fix', 'fi', 'f', 'fixture'\);/);
+    const arrays = one(ownerSql(select, ', tags text[] NOT NULL'), 'SELECT', 'allow');
+    expect(arrays.excluded[0]?.code).toBe('fixture-column-unknown');
+    expect(sized.readme.contents).toContain('CHECK,\nUNIQUE and exclusion constraints');
+  });
+
+  it('escapes pipes and newlines in generated README cells', () => {
+    const pack = packFor([
+      scenario({ id: 'a|b\n| injected |', table, operation: 'SELECT', identityId: 'user-a', expected: 'allow' }),
+      scenario({ id: 'x|y', table: 'public.no|pe\n- fake', operation: 'SELECT', identityId: 'user-a', expected: 'allow' }),
+    ]);
+    const readme = pack.readme.contents;
+    expect(readme).toContain('| a\\|b \\| injected \\| | tasks | SELECT | user-a | allow |');
+    expect(readme).toContain('- **x\\|y** (SELECT on public.no\\|pe - fake, user-a)');
+    expect(readme).not.toContain('\n- fake');
   });
 
   it('asserts in the same UPDATE allow check that an ownership hijack is rejected', () => {

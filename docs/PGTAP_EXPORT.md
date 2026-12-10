@@ -49,8 +49,11 @@ A scenario is generated only when all required facts can be proven from the impo
 3. Row-level security is explicitly **enabled** for the table in the supplied migration files.
 4. The table has exactly one primary-key column and its type is UUID. Composite or non-UUID keys
    are refused.
-5. The acting identity is a fixed authenticated identity with a deterministic UUID. `anon` and
-   `service_role` are never used to claim an RLS result.
+5. The acting identity is a fixed authenticated identity with a deterministic UUID, or `anon`
+   for a **deny** check. `service_role` is never used to claim an RLS result, and permitted
+   `anon` checks are refused (`anon-allow-unsupported`). Anon deny checks only consider
+   policies `TO anon` or `TO PUBLIC`; each must be an owner comparison (null for anon) or the
+   check is `deny-not-provable`.
 6. The owner column is provable from a permissive policy of the form
    `<owner> = auth.uid()` (or the reversed form) that applies to the scenario operation.
    `(select auth.uid())`, pg_dump's `"auth"."uid"()` / `( SELECT "auth"."uid"() AS "uid")` and
@@ -59,15 +62,20 @@ A scenario is generated only when all required facts can be proven from the impo
    fallback).
 7. Every required fixture column has a deterministic value the generator knows how to write:
    UUID, boolean, numeric, text, json/jsonb, timestamp/date/time, interval, or a supported
-   `auth.users` reference.
+   `auth.users` reference. Text fixtures (`'fixture'`) are cut to a declared `varchar(n)` /
+   `char(n)` length; array columns are refused. CHECK, UNIQUE and exclusion constraints are not
+   parsed, so a fixture that violates one makes the file error (a failure, never a pass); the
+   generated README says so.
 8. The table has no unknown foreign keys outside `auth.users`, no restrictive policies affecting
    the operation, no mixed owner columns across policy operations, and every applicable UPDATE
    policy's new-row check is the same owner comparison.
-   Allow INSERT/UPDATE also needs a permissive owner SELECT policy on the same column and no
-   RESTRICTIVE SELECT policy, because `RETURNING` and `WHERE` are checked against SELECT policies
-   (`select-visibility-unproven` otherwise).
-9. Allow/DELETE is never generated. A DELETE allow expectation is refused because it would need a
-   destructive fixture assertion that this phase does not attempt.
+   Allow INSERT/UPDATE/DELETE also needs a permissive owner SELECT policy on the same column and
+   no RESTRICTIVE SELECT policy, because `RETURNING` and `WHERE` are checked against SELECT
+   policies (`select-visibility-unproven` otherwise).
+9. Allow DELETE runs inside a PL/pgSQL block with an `EXCEPTION` clause (a subtransaction): the
+   DELETE must affect exactly one row, then a sentinel `P0001` exception rolls it back so later
+   assertions still see the fixture. Only that sentinel message is swallowed; any other error
+   (including a wrong row count) fails the `lives_ok`.
 
 Scenarios that fail any check remain visible in the export table with the label **Cannot generate
 safely**, a human-readable reason, and a stable code:
@@ -83,14 +91,13 @@ safely**, a human-readable reason, and a stable code:
 | `owner-not-provable` | No permissive policy proves the owner column from `auth.uid()`. |
 | `owner-column-ambiguous` | Policies for this operation use different owner columns. |
 | `restrictive-policy` | A restrictive policy could change the outcome and cannot be modelled safely. |
-| `delete-allow-unsupported` | The scenario expects a permitted DELETE. |
 | `deny-not-provable` | The imported policy set cannot prove the deny path for this operation. |
 | `foreign-key-unknown` | A fixture column references a table the generator cannot populate safely. |
 | `fixture-column-unknown` | A required column has no deterministic fixture value. |
 | `identity-uuid-unknown` | The identity has no fixed test UUID. |
 | `privileged-role` | The scenario uses a role that bypasses RLS. |
-| `anon-grants-unknown` | Anonymous table grants are not known from the static import. |
-| `select-visibility-unproven` | An allow INSERT/UPDATE reads the row back, but no owner SELECT policy proves it is visible. |
+| `anon-allow-unsupported` | The scenario expects a permitted `anon` operation; only anon denies are generated. |
+| `select-visibility-unproven` | An allow INSERT/UPDATE/DELETE reads the row, but no owner SELECT policy proves it is visible. |
 
 `table-not-imported` is also used when a dotted name matches more than one table
 (`"a"."b.c"` vs `"a.b"."c"`); the generator never picks one.
@@ -127,12 +134,17 @@ rollback;
 - Cross-user deny fixtures are owned by the other configured authenticated identity (a fixed
   UUID), so each deny check compares two different users. The synthetic fixture owner is only a
   fallback for identities without a configured counterpart.
-- Every deny assertion is a **cross-user deny** and says so in its description.
+- Every deny assertion is a **cross-user deny** or an **anonymous deny** and says so in its
+  description. An anon block runs `reset request.jwt.claim.sub; set local role anon;`, so
+  `auth.uid()` is null. A missing anon GRANT raises `permission denied for table ...`, which
+  errors or fails the assertion; it never passes.
 - Assertions use `results_eq`, `is_empty`, `throws_ok(..., '42501', 'new row violates
   row-level security policy for table "<table>"', ...)` (a denied INSERT, without `RETURNING`;
   the exact message rules out a missing GRANT, which shares SQLSTATE `42501`), and, for a
   permitted UPDATE, one `lives_ok` around a `DO` block that checks the owner row is updated
-  and that moving it to another user (ownership hijack) raises that RLS error. Each scenario
+  and that moving it to another user (ownership hijack) raises that RLS error, and, for a
+  permitted DELETE, one `lives_ok` around a `DO` block that deletes exactly the owner row and
+  rolls it back with a sentinel exception. Each scenario
   maps to exactly one assertion, so `plan()` equals the number of generated scenarios.
 - Every `auth.users` id the SQL references (identities, fixture owners, `auth.users`
   foreign-key fixtures and the hijack target) is inserted in the fixture block.
@@ -192,7 +204,7 @@ Generated SQL is not evidence until you run it. Suggested process:
 - Static inventory cannot prove grants, column privileges, triggers, defaults, constraints, or
   application-level authorization.
 - Policies that depend on custom claims, joins, subqueries beyond the supported owner pattern, or
-  roles other than `authenticated` are refused rather than guessed.
+  roles other than `authenticated` and `anon` are refused rather than guessed.
 - A generated package passing locally does not certify that a deployed project is configured the
   same way.
 - The export is not a test runner, scheduler, or evidence store.

@@ -22,6 +22,7 @@ const fixture = {
     'create policy tasks_delete_own on public.tasks for delete to authenticated',
     '  using (owner_id = auth.uid());',
     'grant select, insert, update, delete on table public.tasks to authenticated;',
+    'grant select, insert on table public.tasks to anon;',
   ].join('\n'),
 };
 
@@ -51,14 +52,25 @@ describe('pgTAP E2E harness', () => {
     expect(fixtureRows).toHaveLength(1);
     expect(fixtureRows[0]).toContain(`'${IDENTITY_UUIDS['user-a']}'`);
     expect(sql).not.toContain(OTHER_USER_UUID);
-    expect(sql).toContain('select plan(7);');
+    expect(sql).toContain(`select plan(${E2E_CASES.length});`);
+    expect(E2E_CASES.length).toBe(10);
   });
 
   it('proves the denied INSERT by the RLS message and covers the ownership hijack', () => {
     const sql = buildE2eHarness(fixture).pack.sqlFile?.contents ?? '';
-    expect(sql.match(/'new row violates row-level security policy for table "tasks"'/g)).toHaveLength(2);
+    expect(sql.match(/'new row violates row-level security policy for table "tasks"'/g)).toHaveLength(3);
     expect(sql).not.toMatch(/'42501',\n\s*null/);
     expect(sql).toContain(`set "owner_id" = '${IDENTITY_UUIDS['user-b']}' where "id"`);
     expect(sql.match(/Scenario e2e-case-e:/g)).toHaveLength(1);
+  });
+
+  it('runs anon denies as role anon and the permitted DELETE last, rolled back', () => {
+    const sql = buildE2eHarness(fixture).pack.sqlFile?.contents ?? '';
+    expect(sql).toContain('-- Anon visitor (anon)\nreset role;\nreset request.jwt.claim.sub;\nset local role anon;\n');
+    expect(sql.match(/set local role anon;/g)).toHaveLength(1);
+    expect(sql).toContain("Scenario e2e-case-h: an anonymous (anon, no JWT subject) denied SELECT");
+    expect(sql).toContain("Scenario e2e-case-i: an anonymous (anon, no JWT subject) denied INSERT");
+    expect(sql.indexOf('Scenario e2e-case-j:')).toBeGreaterThan(sql.indexOf('Scenario e2e-case-i:'));
+    expect(sql).toContain("exception when sqlstate 'P0001' then");
   });
 });
