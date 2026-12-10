@@ -188,6 +188,11 @@ database as disposable; `supabase stop --no-backup` discards it.
   update must affect exactly one row, and setting `owner_id` to the other user must raise that
   same RLS message; any other outcome or error fails the assertion. The `DO` block runs as
   `authenticated` and needs `USAGE` on `plpgsql` (granted to `PUBLIC` by default).
+- The denied UPDATE and DELETE (cases F and G) are each one `lives_ok` around a `DO` block that
+  raises if the write affected any row. The error escapes to `lives_ok`, whose subtransaction
+  rolls the write back, so with RLS disabled F and G are `not ok` and the fixture row is intact
+  for H. A setup `DO` block after the fixture insert aborts the file if the targeted row is
+  missing, so no deny check can pass against an absent row.
 - The transaction is rolled back whether assertions pass or fail. A failed run leaves no fixture
   behind.
 

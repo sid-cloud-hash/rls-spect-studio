@@ -73,4 +73,41 @@ describe('pgTAP E2E harness', () => {
     expect(sql.indexOf('Scenario e2e-case-j:')).toBeGreaterThan(sql.indexOf('Scenario e2e-case-i:'));
     expect(sql).toContain("exception when sqlstate 'P0001' then");
   });
+
+  it('rolls back wrongly successful denied writes and checks the fixture row exists first', () => {
+    const sql = buildE2eHarness(fixture).pack.sqlFile?.contents ?? '';
+    const row = /^insert into "public"\."tasks" \("id"[^)]*\) values \('([0-9a-f-]+)'/m.exec(sql)?.[1];
+    expect(sql.indexOf(`if not exists (select 1 from "public"."tasks" where "id" = '${row}') then`)).toBeLessThan(
+      sql.indexOf('set local role'),
+    );
+    expect(sql).not.toMatch(/is_empty\(\n {2}\$pgtap\$(?:update|delete)/);
+    expect(sql).toContain("raise exception 'denied UPDATE affected % rows, expected 0', affected;");
+    expect(sql).toContain("raise exception 'denied DELETE affected % rows, expected 0', affected;");
+  });
+
+  it('targets the inserted row when the owner column is the primary key (profiles shape)', () => {
+    const profiles = {
+      name: 'profiles.sql',
+      text: [
+        'create table public.tasks (',
+        '  id uuid primary key references auth.users (id) on delete cascade,',
+        '  display_name text not null',
+        ');',
+        'alter table public.tasks enable row level security;',
+        'create policy p_sel on public.tasks for select to authenticated using (id = auth.uid());',
+        'create policy p_ins on public.tasks for insert to authenticated with check (id = auth.uid());',
+        'create policy p_upd on public.tasks for update to authenticated using (id = auth.uid());',
+        'create policy p_del on public.tasks for delete to authenticated using (id = auth.uid());',
+      ].join('\n'),
+    };
+    const { pack } = buildE2eHarness(profiles);
+    const ownerA = IDENTITY_UUIDS['user-a'];
+    // U-A already owns the only row it may have, so case C cannot insert a second one.
+    expect(pack.excluded.map((item) => item.scenarioId)).toEqual(['e2e-case-c']);
+    const sql = pack.sqlFile?.contents ?? '';
+    expect(sql).toContain(`insert into "public"."tasks" ("id", "display_name") values ('${ownerA}', 'fixture');`);
+    const targets = Array.from(sql.matchAll(/where "id" = '([0-9a-f-]+)'/g), (m) => m[1]);
+    expect(targets.length).toBeGreaterThanOrEqual(7);
+    expect(new Set(targets)).toEqual(new Set([ownerA]));
+  });
 });

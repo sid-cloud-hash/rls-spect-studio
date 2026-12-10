@@ -60,6 +60,9 @@ If the local Chromium differs from the pinned Playwright, set `PLAYWRIGHT_CHROMI
   alone also matches a missing GRANT). Model PostgreSQL semantics exactly: permissive OR,
   restrictive AND, USING falls back for WITH CHECK, SELECT policies gate RETURNING/WHERE.
   When unsure, exclude the case with a stated reason rather than generate it.
+  CI reruns the pack with RLS disabled and requires every deny to fail
+  (`scripts/check-rls-mutation.mjs`): deny descriptions must contain "denied", allow
+  descriptions must not, and no assertion may change rows a later assertion relies on.
 - **Untrusted input:** respect `SQL_IMPORT_LIMITS` / `EVIDENCE_LIMITS`; avoid backtracking
   regexes on user input (no unanchored `\s+…$` patterns — use `trimEnd()` or manual scans);
   HTML exports must escape every user-derived string.

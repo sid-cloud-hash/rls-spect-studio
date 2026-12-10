@@ -23,6 +23,15 @@ on conflict (id) do nothing;
 
 insert into "public"."tasks" ("id", "owner_id", "title") values ('4637c8a6-6e4d-474a-86f4-d76376c4d717', '8f2a0000-0000-4000-8000-0000000000a1', 'fixture');
 
+-- Setup, not an assertion: abort the file unless every targeted fixture row exists.
+do $rls$
+begin
+  if not exists (select 1 from "public"."tasks" where "id" = '4637c8a6-6e4d-474a-86f4-d76376c4d717') then
+    raise exception '%', 'RLSpect fixture row 4637c8a6-6e4d-474a-86f4-d76376c4d717 is missing from tasks';
+  end if;
+end
+$rls$;
+
 -- User A · Ana Ruiz (user-a)
 reset role;
 reset request.jwt.claim.sub;
@@ -108,13 +117,35 @@ reset request.jwt.claim.sub;
 set local role authenticated;
 set local request.jwt.claim.sub = '51c90000-0000-4000-8000-0000000000b1';
 
-select is_empty(
-  $pgtap$update "public"."tasks" set "id" = "id" where "id" = '4637c8a6-6e4d-474a-86f4-d76376c4d717' returning 1$pgtap$,
+select lives_ok(
+  $pgtap$do $rls$
+declare
+  affected integer;
+begin
+  update "public"."tasks" set "id" = "id" where "id" = '4637c8a6-6e4d-474a-86f4-d76376c4d717';
+  get diagnostics affected = row_count;
+  if affected <> 0 then
+    raise exception 'denied UPDATE affected % rows, expected 0', affected;
+  end if;
+end
+$rls$
+$pgtap$,
   'Scenario e2e-case-f: a cross-user denied UPDATE affects no row owned by another user.'
 );
 
-select is_empty(
-  $pgtap$delete from "public"."tasks" where "id" = '4637c8a6-6e4d-474a-86f4-d76376c4d717' returning 1$pgtap$,
+select lives_ok(
+  $pgtap$do $rls$
+declare
+  affected integer;
+begin
+  delete from "public"."tasks" where "id" = '4637c8a6-6e4d-474a-86f4-d76376c4d717';
+  get diagnostics affected = row_count;
+  if affected <> 0 then
+    raise exception 'denied DELETE affected % rows, expected 0', affected;
+  end if;
+end
+$rls$
+$pgtap$,
   'Scenario e2e-case-g: a cross-user denied DELETE affects no row owned by another user.'
 );
 

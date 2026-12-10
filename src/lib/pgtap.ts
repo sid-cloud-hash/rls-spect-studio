@@ -112,6 +112,7 @@ export interface GenerateTestPackInput {
 
 interface FixtureRow {
   id: string;
+  table: ImportedTable;
   ownerId: string;
   insertSql: string;
 }
@@ -444,6 +445,26 @@ function globalOwnerFor(table: ImportedTable): string | null {
   return Array.from(names)[0];
 }
 
+/**
+ * A denied UPDATE/DELETE must affect zero rows. A write that wrongly succeeds raises
+ * inside lives_ok, whose EXCEPTION block rolls it back, so the fixture row survives
+ * for later assertions (is_empty would keep the mutation and let later denies pass).
+ */
+function denyWriteAssertion(statement: string, operation: 'UPDATE' | 'DELETE', description: string): string {
+  const body = [
+    'declare',
+    '  affected integer;',
+    'begin',
+    `  ${statement};`,
+    '  get diagnostics affected = row_count;',
+    '  if affected <> 0 then',
+    `    raise exception 'denied ${operation} affected % rows, expected 0', affected;`,
+    '  end if;',
+    'end',
+  ].join('\n');
+  return `select lives_ok(\n  ${wrapSql(`do ${wrapSql(`\n${body}\n`, 'rls')}\n`)},\n  ${qLiteral(description)}\n);`;
+}
+
 function buildAssertion(
   scenario: Scenario,
   table: ImportedTable,
@@ -503,10 +524,11 @@ function buildAssertion(
         `${prefix}: a permitted UPDATE affects the owner row, and WITH CHECK rejects moving it to another user.`,
       )}\n);`;
     }
-    const query = `update ${qualified} set ${key} = ${key} ${target} returning 1`;
-    return `select is_empty(\n  ${wrapSql(query)},\n  ${qLiteral(
+    return denyWriteAssertion(
+      `update ${qualified} set ${key} = ${key} ${target}`,
+      'UPDATE',
       `${prefix}: ${denied} UPDATE affects no ${victim}.`,
-    )}\n);`;
+    );
   }
 
   if (scenario.operation === 'DELETE') {
@@ -534,10 +556,11 @@ function buildAssertion(
         `${prefix}: a permitted DELETE removes exactly the owner row (rolled back inside the check).`,
       )}\n);`;
     }
-    const query = `delete from ${qualified} ${target} returning 1`;
-    return `select is_empty(\n  ${wrapSql(query)},\n  ${qLiteral(
+    return denyWriteAssertion(
+      `delete from ${qualified} ${target}`,
+      'DELETE',
       `${prefix}: ${denied} DELETE affects no ${victim}.`,
-    )}\n);`;
+    );
   }
 
   const owner = ownerColumn(ownerColumnName, table);
@@ -743,7 +766,9 @@ owner SELECT policy is present. A permitted UPDATE also asserts that moving the 
 another user (an ownership change) is rejected by WITH CHECK (or by USING when the policy
 has no WITH CHECK). A permitted DELETE must remove exactly the owner row inside a PL/pgSQL
 block; a sentinel exception then rolls the delete back so later assertions still see the
-fixture, and any other error fails the check.
+fixture, and any other error fails the check. A denied UPDATE or DELETE must affect zero rows;
+a write that wrongly succeeds raises, fails the check and is rolled back with it. Setup aborts
+the file unless every targeted fixture row exists, so a deny check never passes on a missing row.
 
 ${generatedRows}
 
@@ -989,7 +1014,11 @@ export function generateTestPack(input: GenerateTestPackInput): TestPackResult {
       scenario.expected === 'allow' && currentUuid
         ? currentUuid
         : otherIdentityUuid(identity.id) ?? OTHER_USER_UUID;
-    const fixtureRowId = deterministicUuid(`${table.displayName}|row|${fixtureOwner}`);
+    // Owner column == primary key (profiles pattern): the row id IS the owner UUID.
+    const ownerIsKey = owner.name === table.primaryKey[0];
+    const fixtureRowId = ownerIsKey
+      ? fixtureOwner
+      : deterministicUuid(`${table.displayName}|row|${fixtureOwner}`);
     const insertRowId = deterministicUuid(`${table.displayName}|insert|${scenario.id}`);
     const otherOwner = otherIdentityUuid(identity.id) ?? OTHER_USER_UUID;
     const assertion = buildAssertion(
@@ -1028,6 +1057,37 @@ export function generateTestPack(input: GenerateTestPackInput): TestPackResult {
       extraAuthIds,
       ...(scenario.operation === 'INSERT' ? {} : { fixtureRowId }),
     });
+  }
+
+  // Owner column == primary key allows one row per user, so a permitted INSERT would
+  // collide with that user's fixture row or an earlier permitted INSERT (unique violation).
+  const claimedRows = new Set(
+    prepared
+      .filter((item) => item.fixtureRowId)
+      .map((item) => `${item.table.displayName}|${item.ownerId}`),
+  );
+  for (let index = 0; index < prepared.length; index += 1) {
+    const item = prepared[index];
+    if (
+      item.scenario.operation !== 'INSERT' ||
+      item.scenario.expected !== 'allow' ||
+      item.ownerColumn !== item.table.primaryKey[0]
+    ) {
+      continue;
+    }
+    const key = `${item.table.displayName}|${item.ownerId}`;
+    if (!claimedRows.has(key)) {
+      claimedRows.add(key);
+      continue;
+    }
+    exclude(
+      item.scenario,
+      'primary-key-unsupported',
+      'The owner column is the primary key (one row per user), and this pack already holds a row for the acting user on this table, so a permitted INSERT would fail on the primary key, not on RLS.',
+    );
+    prepared.splice(index, 1);
+    generated.splice(index, 1);
+    index -= 1;
   }
 
   const provenance = {
@@ -1088,6 +1148,7 @@ export function generateTestPack(input: GenerateTestPackInput): TestPackResult {
         .join(', ')}) values (${values.join(', ')});`;
       rowsByKey.set(key, {
         id: item.fixtureRowId,
+        table: item.table,
         ownerId: item.ownerId,
         insertSql: sqlStatement,
       });
@@ -1127,7 +1188,20 @@ export function generateTestPack(input: GenerateTestPackInput): TestPackResult {
     ];
     const rowStatements = Array.from(rowsByKey.values()).map((row) => row.insertSql);
     if (rowStatements.length > 0) {
-      lines.push('', ...rowStatements);
+      const checks = Array.from(rowsByKey.values()).map((row) =>
+        [
+          `  if not exists (select 1 from ${qTable(row.table)} where ${qIdent(row.table.primaryKey[0])} = ${qLiteral(row.id)}) then`,
+          `    raise exception '%', ${qLiteral(`RLSpect fixture row ${row.id} is missing from ${row.table.displayName}`)};`,
+          '  end if;',
+        ].join('\n'),
+      );
+      lines.push(
+        '',
+        ...rowStatements,
+        '',
+        '-- Setup, not an assertion: abort the file unless every targeted fixture row exists.',
+        `do ${wrapSql(`\nbegin\n${checks.join('\n')}\nend\n`, 'rls')};`,
+      );
     }
 
     let activeIdentity: string | null = null;

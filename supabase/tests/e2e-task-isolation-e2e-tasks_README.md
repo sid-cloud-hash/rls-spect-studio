@@ -92,7 +92,9 @@ owner SELECT policy is present. A permitted UPDATE also asserts that moving the 
 another user (an ownership change) is rejected by WITH CHECK (or by USING when the policy
 has no WITH CHECK). A permitted DELETE must remove exactly the owner row inside a PL/pgSQL
 block; a sentinel exception then rolls the delete back so later assertions still see the
-fixture, and any other error fails the check.
+fixture, and any other error fails the check. A denied UPDATE or DELETE must affect zero rows;
+a write that wrongly succeeds raises, fails the check and is rolled back with it. Setup aborts
+the file unless every targeted fixture row exists, so a deny check never passes on a missing row.
 
 | Scenario | Table | Operation | Test identity | Expected |
 | --- | --- | --- | --- | --- |

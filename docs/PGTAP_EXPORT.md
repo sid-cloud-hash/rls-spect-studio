@@ -87,7 +87,7 @@ safely**, a human-readable reason, and a stable code:
 | `table-not-imported` | The scenario table is absent from the inventory. |
 | `columns-incomplete` | The table definition or a required column could not be parsed completely. |
 | `rls-not-enabled` | No explicit `ENABLE ROW LEVEL SECURITY` was found. |
-| `primary-key-unsupported` | The table lacks a single UUID primary key. |
+| `primary-key-unsupported` | The table lacks a single UUID primary key, or the owner column is the primary key and the pack already holds a row for the acting user (a permitted INSERT would fail on the key, not on RLS). |
 | `owner-not-provable` | No permissive policy proves the owner column from `auth.uid()`. |
 | `owner-column-ambiguous` | Policies for this operation use different owner columns. |
 | `restrictive-policy` | A restrictive policy could change the outcome and cannot be modelled safely. |
@@ -144,8 +144,20 @@ rollback;
   permitted UPDATE, one `lives_ok` around a `DO` block that checks the owner row is updated
   and that moving it to another user (ownership hijack) raises that RLS error, and, for a
   permitted DELETE, one `lives_ok` around a `DO` block that deletes exactly the owner row and
-  rolls it back with a sentinel exception. Each scenario
+  rolls it back with a sentinel exception. A denied UPDATE or DELETE is one `lives_ok` around a
+  `DO` block that runs the write and raises if `row_count <> 0`; that error escapes to
+  `lives_ok`, whose subtransaction undoes the write, so a wrongly successful denied write can
+  never empty or change the fixture row for later assertions. Each scenario
   maps to exactly one assertion, so `plan()` equals the number of generated scenarios.
+- When the owner column is the primary key (the `profiles` pattern, `id = auth.uid()`), the
+  fixture row id is the owner's UUID, so every assertion targets the row that was inserted; one
+  row per user per table.
+- After the fixture inserts, a setup `DO` block (not an assertion) raises unless every targeted
+  fixture row exists, aborting the file before any role switch. A deny check therefore can
+  never pass because its target row is missing.
+- Description wording: every deny assertion description contains `denied` (matches
+  `/den(?:y|ied)/i`); no allow description contains `deny` or `denied`. Tooling that finds deny
+  assertions by text (the RLS-disabled mutation run) relies on this; it is unit-tested.
 - Every `auth.users` id the SQL references (identities, fixture owners, `auth.users`
   foreign-key fixtures and the hijack target) is inserted in the fixture block.
 - Fixture identifiers are derived deterministically from the scenario and table names, so the

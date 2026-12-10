@@ -279,8 +279,10 @@ describe('pgTAP test pack generation', () => {
     );
     expect(insert).toContain(`'42501',\n  'new row violates row-level security policy for table "tasks"',`);
     expect(insert).not.toContain('returning');
-    expect(update).toMatch(/is_empty\(\n {2}\$pgtap\$update .* returning 1\$pgtap\$/);
-    expect(del).toMatch(/is_empty\(\n {2}\$pgtap\$delete from .* returning 1\$pgtap\$/);
+    expect(update).toMatch(/lives_ok\(\n {2}\$pgtap\$do \$rls\$\n[\s\S]*\n {2}update "public"\."tasks" set "id" = "id" where "id" = '[0-9a-f-]+';\n/);
+    expect(del).toMatch(/lives_ok\(\n {2}\$pgtap\$do \$rls\$\n[\s\S]*\n {2}delete from "public"\."tasks" where "id" = '[0-9a-f-]+';\n/);
+    expect(update).not.toContain('returning');
+    expect(del).not.toContain('returning');
     for (const item of pack.generated) expect(item.assertion).toContain('anonymous (anon, no JWT subject) denied');
 
     const readme = pack.readme.contents;
@@ -653,5 +655,141 @@ describe('pgTAP generator: PostgreSQL RLS semantics', () => {
       importedProject(sql),
     );
     expect(pack.excluded[0]?.code).toBe('columns-incomplete');
+  });
+});
+
+describe('pgTAP generator: no vacuous deny', () => {
+  const ops = ['SELECT', 'INSERT', 'UPDATE', 'DELETE'] as const;
+  const PROFILES_SQL = [
+    'CREATE TABLE public.profiles (',
+    '  id uuid PRIMARY KEY REFERENCES auth.users (id) ON DELETE CASCADE,',
+    '  display_name text NOT NULL',
+    ');',
+    'ALTER TABLE public.profiles ENABLE ROW LEVEL SECURITY;',
+    'CREATE POLICY p_sel ON public.profiles FOR SELECT TO authenticated USING (id = auth.uid());',
+    'CREATE POLICY p_ins ON public.profiles FOR INSERT TO authenticated WITH CHECK (id = auth.uid());',
+    'CREATE POLICY p_upd ON public.profiles FOR UPDATE TO authenticated USING (id = auth.uid());',
+    'CREATE POLICY p_del ON public.profiles FOR DELETE TO authenticated USING (id = auth.uid());',
+  ].join('\n');
+  const profiles = 'public.profiles';
+  const description = (assertion: string) => /\n {2}'(Scenario [^\n]*)'\n\);$/.exec(assertion)?.[1] ?? '';
+
+  it('targets the inserted fixture row when the owner column is the primary key', () => {
+    const a = IDENTITY_UUIDS['user-a'];
+    const b = IDENTITY_UUIDS['user-b'];
+    const scenarios = ops.flatMap((operation) => [
+      scenario({ id: `a-${operation}`, table: profiles, operation, identityId: 'user-a', expected: 'allow' }),
+      scenario({ id: `b-${operation}`, table: profiles, operation, identityId: 'user-b', expected: 'deny' }),
+      scenario({ id: `anon-${operation}`, table: profiles, operation, identityId: 'anon', expected: 'deny' }),
+    ]);
+    const pack = packFor(scenarios, importedProject(PROFILES_SQL));
+    // user-a already owns the fixture row, so its permitted INSERT would hit the primary key.
+    expect(pack.excluded.map((item) => [item.scenarioId, item.code])).toEqual([
+      ['a-INSERT', 'primary-key-unsupported'],
+    ]);
+    const sql = pack.sqlFile?.contents ?? '';
+    const inserted = sql
+      .split('\n')
+      .filter((line) => line.startsWith('insert into "public"."profiles"'))
+      .map((line) => /values \('([0-9a-f-]+)', 'fixture'\);$/.exec(line)?.[1]);
+    expect(inserted).toEqual([a]);
+    expect(sql).toContain(`where "id" = '${a}') then`);
+    for (const item of pack.generated) {
+      const targets = Array.from(item.assertion.matchAll(/where "id" = '([0-9a-f-]+)'/g), (m) => m[1]);
+      if (item.operation === 'INSERT') {
+        // The deny INSERT writes the other user's id, which RLS must reject first.
+        expect(item.assertion).toContain(`values ('${a}', 'fixture')`);
+        continue;
+      }
+      expect(targets.length).toBeGreaterThan(0);
+      for (const target of targets) expect(target).toBe(a);
+    }
+    // The ownership hijack moves the row to user-b's id and must be rejected by RLS.
+    expect(pack.generated.find((item) => item.scenarioId === 'a-UPDATE')?.assertion).toContain(
+      `set "id" = '${b}' where "id" = '${a}'`,
+    );
+  });
+
+  it('keeps one owner==PK row per user and generates a permitted INSERT only without a clash', () => {
+    const a = IDENTITY_UUIDS['user-a'];
+    const b = IDENTITY_UUIDS['user-b'];
+    const pack = packFor(
+      [
+        scenario({ id: 'sel-b', table: profiles, operation: 'SELECT', identityId: 'user-b', expected: 'allow' }),
+        scenario({ id: 'sel-a', table: profiles, operation: 'SELECT', identityId: 'user-a', expected: 'allow' }),
+        scenario({ id: 'del-a', table: profiles, operation: 'DELETE', identityId: 'user-a', expected: 'deny' }),
+        scenario({ id: 'ins-ed', table: profiles, operation: 'INSERT', identityId: 'editor', expected: 'allow' }),
+        scenario({ id: 'ins-ed2', table: profiles, operation: 'INSERT', identityId: 'editor', expected: 'allow' }),
+      ],
+      importedProject(PROFILES_SQL),
+    );
+    expect(pack.excluded.map((item) => item.scenarioId)).toEqual(['ins-ed2']);
+    const sql = pack.sqlFile?.contents ?? '';
+    const inserted = sql
+      .split('\n')
+      .filter((line) => line.startsWith('insert into "public"."profiles"'))
+      .map((line) => /values \('([0-9a-f-]+)'/.exec(line)?.[1]);
+    expect(inserted).toEqual([b, a]);
+    // user-a's deny DELETE targets user-b's row, whose id is user-b's UUID.
+    expect(pack.generated.find((item) => item.scenarioId === 'del-a')?.assertion).toContain(
+      `delete from "public"."profiles" where "id" = '${b}';`,
+    );
+    expect(pack.generated.find((item) => item.scenarioId === 'ins-ed')?.assertion).toContain(
+      `values ('${IDENTITY_UUIDS.editor}', 'fixture') returning 1`,
+    );
+    expect(sql.match(/select plan\((\d+)\);/)?.[1]).toBe('4');
+  });
+
+  it('aborts setup unless every targeted fixture row exists, before any role switch', () => {
+    const sql =
+      packFor([
+        scenario({ table, operation: 'SELECT', identityId: 'user-a', expected: 'allow' }),
+        scenario({ table, operation: 'DELETE', identityId: 'user-b', expected: 'deny' }),
+      ]).sqlFile?.contents ?? '';
+    const rowIds = Array.from(
+      sql.matchAll(/^insert into "public"\."tasks" \("id"[^)]*\) values \('([0-9a-f-]+)'/gm),
+      (m) => m[1],
+    );
+    expect(rowIds).toHaveLength(1);
+    const check = sql.indexOf(
+      `if not exists (select 1 from "public"."tasks" where "id" = '${rowIds[0]}') then`,
+    );
+    expect(check).toBeGreaterThan(sql.indexOf(`values ('${rowIds[0]}'`));
+    expect(check).toBeLessThan(sql.indexOf('set local role'));
+    expect(sql).toContain(`raise exception '%', 'RLSpect fixture row ${rowIds[0]} is missing from tasks';`);
+  });
+
+  it('rolls back a denied UPDATE/DELETE that wrongly succeeds and fails the assertion', () => {
+    const pack = packFor(
+      (['UPDATE', 'DELETE'] as const).map((operation) =>
+        scenario({ table, operation, identityId: 'user-b', expected: 'deny' }),
+      ),
+    );
+    for (const item of pack.generated) {
+      expect(item.assertion.startsWith('select lives_ok(\n  $pgtap$do $rls$\n')).toBe(true);
+      expect(item.assertion).toContain('  get diagnostics affected = row_count;\n  if affected <> 0 then\n');
+      expect(item.assertion).toContain(`    raise exception 'denied ${item.operation} affected % rows, expected 0', affected;`);
+      // No handler: the failure must escape to lives_ok, whose subtransaction undoes the write.
+      expect(item.assertion).not.toContain('exception when');
+      expect(item.assertion).not.toContain('is_empty');
+      expect(item.assertion).not.toContain('returning');
+    }
+  });
+
+  it('names every deny assertion "denied"/"deny" and no allow assertion either word', () => {
+    // Contract with the RLS-disabled mutation run, which finds denies by description.
+    const scenarios = ops.flatMap((operation) => [
+      scenario({ id: `allow-${operation}`, table, operation, identityId: 'user-a', expected: 'allow' }),
+      scenario({ id: `xuser-${operation}`, table, operation, identityId: 'user-b', expected: 'deny' }),
+      scenario({ id: `anon-${operation}`, table, operation, identityId: 'anon', expected: 'deny' }),
+    ]);
+    const pack = packFor(scenarios);
+    expect(pack.excluded).toEqual([]);
+    expect(pack.generated).toHaveLength(12);
+    for (const item of pack.generated) {
+      const text = description(item.assertion);
+      expect(text.startsWith(`Scenario ${item.scenarioId}: `)).toBe(true);
+      expect(/den(?:y|ied)/i.test(text)).toBe(item.expected === 'deny');
+    }
   });
 });
