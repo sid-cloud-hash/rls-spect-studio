@@ -88,6 +88,8 @@ export function buildReportDocument({
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'">
+<meta name="referrer" content="no-referrer">
 <title>${e(run.id)} · RLSpect Studio demo report</title>
 <style>
   :root { color-scheme: light; --ink: #17221d; --muted: #5b655d; --line: #d8d2c2; --paper: #f7f2e7; --accent: #216c57; --violet: #6654a4; }

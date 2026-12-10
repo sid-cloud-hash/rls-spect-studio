@@ -51,6 +51,21 @@ describe('DemoProvider persistence', () => {
     await waitFor(() => expect(window.localStorage.getItem(STORAGE_KEY)).toContain('Probe project'));
   });
 
+  it('flushes a pending save synchronously on pagehide', () => {
+    renderStore();
+    fireEvent.click(screen.getByRole('button', { name: 'Create' }));
+    expect(window.localStorage.getItem(STORAGE_KEY)).toBeNull();
+    window.dispatchEvent(new Event('pagehide'));
+    expect(window.localStorage.getItem(STORAGE_KEY)).toContain('Probe project');
+  });
+
+  it('flushes a pending save on unmount', () => {
+    const { unmount } = renderStore();
+    fireEvent.click(screen.getByRole('button', { name: 'Create' }));
+    unmount();
+    expect(window.localStorage.getItem(STORAGE_KEY)).toContain('Probe project');
+  });
+
   it('backs up unreadable saved data before loading fixtures', () => {
     window.localStorage.setItem(STORAGE_KEY, '{not json');
     renderStore();

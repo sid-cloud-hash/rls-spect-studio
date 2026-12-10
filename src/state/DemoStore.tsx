@@ -160,7 +160,30 @@ export function DemoProvider({ children }: { children: ReactNode }) {
     return () => media.removeEventListener('change', apply);
   }, [state.settings.theme, state.settings.motion, state.settings.density]);
 
+  // The latest state still waiting for its debounced write, so it can be flushed on page hide.
+  const pendingSave = useRef<DemoState | null>(null);
+
+  const flushSave = useCallback(() => {
+    const pending = pendingSave.current;
+    pendingSave.current = null;
+    if (!pending || writesBlocked.current) return;
+    try {
+      window.localStorage.setItem(STORAGE_KEY, JSON.stringify(pending));
+      storageErrorShown.current = false;
+    } catch {
+      // Keep the demo usable if storage is full or blocked, but say so once.
+      if (!storageErrorShown.current) {
+        storageErrorShown.current = true;
+        pushToast(
+          'Changes could not be saved in this browser (storage is full or blocked). They will be lost on reload.',
+          'error',
+        );
+      }
+    }
+  }, [pushToast]);
+
   useEffect(() => {
+    pendingSave.current = null;
     // State loaded from another tab is already stored; writing it back would ping-pong.
     if (writesBlocked.current || state === fromOtherTab.current) return;
     if (!state.settings.persistence) {
@@ -172,24 +195,24 @@ export function DemoProvider({ children }: { children: ReactNode }) {
       return;
     }
 
-    const timer = window.setTimeout(() => {
-      try {
-        window.localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
-        storageErrorShown.current = false;
-      } catch {
-        // Keep the demo usable if storage is full or blocked, but say so once.
-        if (!storageErrorShown.current) {
-          storageErrorShown.current = true;
-          pushToast(
-            'Changes could not be saved in this browser (storage is full or blocked). They will be lost on reload.',
-            'error',
-          );
-        }
-      }
-    }, 180);
-
+    pendingSave.current = state;
+    const timer = window.setTimeout(flushSave, 180);
     return () => window.clearTimeout(timer);
-  }, [state, pushToast]);
+  }, [state, flushSave]);
+
+  // A reload or tab close inside the debounce window must not drop the last change.
+  useEffect(() => {
+    const onVisibility = () => {
+      if (document.visibilityState === 'hidden') flushSave();
+    };
+    window.addEventListener('pagehide', flushSave);
+    document.addEventListener('visibilitychange', onVisibility);
+    return () => {
+      window.removeEventListener('pagehide', flushSave);
+      document.removeEventListener('visibilitychange', onVisibility);
+      flushSave();
+    };
+  }, [flushSave]);
 
   const setActiveProject = useCallback((projectId: string) => {
     setState((current) =>
@@ -394,6 +417,7 @@ export function DemoProvider({ children }: { children: ReactNode }) {
   const resetDemo = useCallback(() => {
     runTimers.current.forEach((timer) => window.clearTimeout(timer));
     runTimers.current = [];
+    pendingSave.current = null;
     try {
       window.localStorage.removeItem(STORAGE_KEY);
     } catch {

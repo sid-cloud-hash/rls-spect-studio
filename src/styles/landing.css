@@ -1012,6 +1012,12 @@
   opacity: 0.7;
 }
 
+/* Paper backgrounds are lighter, so the softened labels need more opacity to stay legible. */
+[data-theme='paper'] .cast-row--privileged em,
+[data-theme='paper'] .workflow-step__index {
+  opacity: 0.85;
+}
+
 .scenario-card__head,
 .scenario-card__foot,
 .evidence-card__top {

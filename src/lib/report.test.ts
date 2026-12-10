@@ -65,6 +65,14 @@ describe('report generation', () => {
     expect(html).toContain('No database was contacted.');
   });
 
+  it('locks the export down with a CSP and no referrer', () => {
+    const html = render(runWith([scenario()]));
+    expect(html).toContain(
+      `<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'">`,
+    );
+    expect(html).toContain('<meta name="referrer" content="no-referrer">');
+  });
+
   it('uses decided checks for agreement and states the definition', () => {
     const run = runWith([
       scenario({ id: 'p', actual: 'deny', evidence: 'strong', expected: 'deny' }),

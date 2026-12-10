@@ -2528,6 +2528,7 @@ table.data tr.is-flagged {
 
 .suite-overview {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 18px;
 }
 
@@ -4094,6 +4095,7 @@ button.matrix-cell:hover {
 .report-stage {
   position: relative;
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   justify-items: center;
   padding: clamp(12px, 2.2vw, 26px);
   border: 1px solid var(--line);
@@ -4223,7 +4225,7 @@ button.matrix-cell:hover {
 }
 
 .report-paper__meta dt {
-  color: #717a72;
+  color: var(--paper-muted);
   font-family: var(--font-mono);
   font-size: 0.5rem;
   letter-spacing: 0.08em;
@@ -4368,7 +4370,7 @@ button.matrix-cell:hover {
 .report-op {
   display: inline-block;
   margin-top: 1px;
-  color: #717a72;
+  color: var(--paper-muted);
   font-family: var(--font-mono);
   font-size: 0.5rem;
   letter-spacing: 0.06em;
@@ -4477,7 +4479,7 @@ button.matrix-cell:hover {
   margin-top: 28px;
   padding-top: 11px;
   border-top: 1.5px solid #18211c;
-  color: #717a72;
+  color: var(--paper-muted);
   font-size: 0.5625rem;
 }
 

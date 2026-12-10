@@ -120,6 +120,10 @@ describe('verified execution report', () => {
     });
 
     expect(html.startsWith('<!doctype html>')).toBe(true);
+    expect(html).toContain(
+      `<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'">`,
+    );
+    expect(html).toContain('<meta name="referrer" content="no-referrer">');
     expect(html).toContain(evidence.id);
     expect(html).toContain('Verified execution report');
     expect(html).toContain('Imported suite');

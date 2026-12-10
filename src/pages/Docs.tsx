@@ -181,9 +181,10 @@ export function Docs() {
             </p>
             <p>
               The inventory captures <span className="mono">CREATE TABLE</span>, explicit{' '}
-              <span className="mono">ENABLE</span>/<span className="mono">DISABLE ROW LEVEL SECURITY</span>,
-              and <span className="mono">CREATE</span>/<span className="mono">ALTER</span>/
-              <span className="mono">DROP POLICY</span> in file order. Policies keep their command,
+              <span className="mono">ENABLE</span>/<span className="mono">DISABLE ROW LEVEL SECURITY</span>,{' '}
+              <span className="mono">FORCE</span>/<span className="mono">NO FORCE ROW LEVEL SECURITY</span>,{' '}
+              <span className="mono">DROP TABLE</span> and <span className="mono">CREATE</span>/
+              <span className="mono">ALTER</span>/<span className="mono">DROP POLICY</span> in file order. Policies keep their command,
               roles, permissive or restrictive mode, <span className="mono">USING</span> and{' '}
               <span className="mono">WITH CHECK</span> expressions, plus file and statement
               locations. Long expressions are truncated and marked.
@@ -202,6 +203,9 @@ export function Docs() {
             <ul className="doc-list">
               <li>Limits: 20 files, 512 KB per file, 2 MB total; binary, oversized and non-.sql files are rejected.</li>
               <li>Only parsed metadata is saved. Raw SQL is discarded; delete the inventory or reset the demo to remove local metadata.</li>
+              <li><span className="mono">FORCE ROW LEVEL SECURITY</span> is tracked as a separate flag. It only affects the table owner, so it does not change the RLS state or test generation.</li>
+              <li><span className="mono">DROP TABLE</span> removes the table and its policies from the inventory; a later <span className="mono">CREATE TABLE</span> with the same name is a fresh table.</li>
+              <li><span className="mono">DO</span> blocks are never executed or modelled. When a <span className="mono">DO</span> body contains DDL, every inventoried table named in it is marked “needs review” with incomplete columns, so neither the inventory nor the pgTAP export over-trusts it. Tables reached only through fully dynamic names cannot be detected.</li>
               <li>Operation coverage hints come from policy commands. A missing policy is not proof of a vulnerability, and UPDATE additionally depends on SELECT visibility and <span className="mono">WITH CHECK</span>.</li>
               <li>“Suggested tests” open the scenario builder as unverified expected access. Any later run remains a separate, clearly labelled DEMO simulation.</li>
               <li>The parser is intentionally conservative and does not cover every PostgreSQL statement or expression construct. Review warnings before relying on an inventory.</li>
@@ -237,9 +241,12 @@ export function Docs() {
             </div>
             <ul className="doc-list">
               <li>Only scenarios with a complete table definition, a single UUID primary key, explicit RLS enablement and a provable <span className="mono">owner = auth.uid()</span> policy are generated.</li>
-              <li>Every required fixture column must have a deterministic value. Unknown foreign keys, restrictive policies, ambiguous owner columns and DELETE allow expectations are refused with a reason.</li>
+              <li>Allow INSERT, UPDATE and DELETE checks read the row (<span className="mono">RETURNING</span> / <span className="mono">WHERE</span>), so they are generated only when a permissive owner <span className="mono">SELECT</span> policy on the same column (and no restrictive <span className="mono">SELECT</span> policy) proves it is visible; otherwise they are excluded as <span className="mono">select-visibility-unproven</span>. A permitted DELETE is rolled back inside the check with a sentinel exception.</li>
+              <li>Every deny assertion is a cross-user deny (the fixture row belongs to the other authenticated identity) or an anonymous deny (role <span className="mono">anon</span>, no JWT subject), and the assertion description says so.</li>
+              <li>A denied write must raise the exact RLS violation message (<span className="mono">new row violates row-level security policy for table …</span>), not only SQLSTATE <span className="mono">42501</span>, which a missing <span className="mono">GRANT</span> also raises.</li>
+              <li>Every required fixture column must have a deterministic value. Unknown foreign keys, restrictive policies, ambiguous owner columns and array columns are refused with a reason; text fixtures are cut to a declared <span className="mono">varchar(n)</span> length.</li>
               <li>The SQL sets <span className="mono">role authenticated</span> and <span className="mono">request.jwt.claim.sub</span> locally, resets them between identities, then calls <span className="mono">finish()</span> and <span className="mono">rollback</span>.</li>
-              <li><span className="mono">service_role</span> is excluded because it bypasses RLS. Anonymous scenarios are excluded because table grants are not known from static files.</li>
+              <li><span className="mono">service_role</span> is excluded because it bypasses RLS. Anonymous scenarios are generated only as deny checks; a missing <span className="mono">anon</span> <span className="mono">GRANT</span> makes them error or fail, never pass. Permitted anonymous checks are excluded.</li>
               <li>No password, connection string, project URL or API key appears in generated files; auth fixture inserts use <span className="mono">on conflict (id) do nothing</span>.</li>
               <li>Demo runs remain a separate execution mode. They carry <span className="mono">demo-simulation</span> provenance and are never merged with pgTAP results.</li>
             </ul>
@@ -592,7 +599,7 @@ export function Docs() {
                   The generator needs a complete table definition, a single UUID key, explicit RLS
                   enablement, a provable owner column and deterministic values for every required
                   fixture column. Ambiguous policies, unknown foreign keys, service-role scenarios
-                  and anonymous grants are refused with a reason rather than guessed.
+                  and permitted anonymous access are refused with a reason rather than guessed.
                 </p>
               </details>
               <details>
