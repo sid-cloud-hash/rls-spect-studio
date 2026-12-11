@@ -1,7 +1,9 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { renderToString } from 'react-dom/server';
 import { MemoryRouter } from 'react-router-dom';
 import { AppRoutes } from './App';
+import { createInitialState } from './data/fixtures';
+import * as demoState from './lib/demoState';
 import { DemoProvider } from './state/DemoStore';
 import { ToastProvider } from './state/ToastProvider';
 
@@ -47,6 +49,34 @@ describe('route smoke rendering', () => {
       expect(html).toContain(expected);
     });
   }
+
+  it('links matrix actions to the selected suite, with a first-suite fallback for all suites', () => {
+    const scoped = renderRoute('/app/matrix?project=proj-commerce&suite=suite-desk');
+    expect(scoped).toContain('href="/app/suites/suite-desk"');
+    expect(scoped).toContain('href="/app/scenarios/new?suite=suite-desk"');
+
+    const all = renderRoute('/app/matrix?project=proj-commerce');
+    expect(all).toContain('href="/app/suites/suite-orbit"');
+    expect(all).toContain('href="/app/scenarios/new?suite=suite-orbit"');
+  });
+
+  it('uses the empty selected suite for both links that add a matrix check', () => {
+    const state = createInitialState();
+    const load = vi.spyOn(demoState, 'loadPersistedState').mockReturnValue({
+      ...state,
+      scenarios: state.scenarios.filter((scenario) => scenario.suiteId !== 'suite-desk'),
+    });
+
+    try {
+      const html = renderRoute('/app/matrix?project=proj-commerce&suite=suite-desk');
+
+      expect(html).toContain('No checks in this scope yet');
+      expect(html).toContain('Add an expected access check');
+      expect(html.match(/href="\/app\/scenarios\/new\?suite=suite-desk"/g)).toHaveLength(2);
+    } finally {
+      load.mockRestore();
+    }
+  });
 
   it('keeps the demo boundary visible in the exported report view', () => {
     const html = renderRoute('/app/reports');
