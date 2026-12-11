@@ -56,10 +56,6 @@ export function Matrix() {
     setSearchParams(params, { replace: true });
   };
 
-  const actionSuite = suite ?? suites[0];
-  const newScenarioPath = actionSuite
-    ? `/app/scenarios/new?suite=${actionSuite.id}`
-    : '/app/scenarios/new';
   const cellId = searchParams.get('cell');
 
   if (!project) {
@@ -78,6 +74,13 @@ export function Matrix() {
       </div>
     );
   }
+
+  const actionSuite = suite ?? suites.at(0);
+  const projectScope = `?project=${encodeURIComponent(project.id)}`;
+  const suiteDetailPath = actionSuite ? `/app/suites/${actionSuite.id}` : `/app/suites${projectScope}`;
+  const newScenarioPath = actionSuite
+    ? `/app/scenarios/new?suite=${actionSuite.id}`
+    : `/app/scenarios/new${projectScope}`;
 
   return (
     <div className="page">
@@ -108,7 +111,7 @@ export function Matrix() {
         actions={
           <>
             <Link
-              to={actionSuite ? `/app/suites/${actionSuite.id}` : '/app/suites'}
+              to={suiteDetailPath}
               className="btn btn--secondary btn--md"
             >
               <Icon name="layers" size={17} />
