@@ -10,7 +10,6 @@ import { useToast } from '../state/ToastProvider';
 import { IDENTITY_KINDS } from '../data/fixtures';
 import { classifyScenario } from '../lib/classify';
 import { useDocumentTitle } from '../lib/useDocumentTitle';
-import type { Suite } from '../lib/types';
 
 export function Matrix() {
   useDocumentTitle('Access matrix');
@@ -57,7 +56,10 @@ export function Matrix() {
     setSearchParams(params, { replace: true });
   };
 
-  const firstSuite: Suite | undefined = suites[0];
+  const actionSuite = suite ?? suites[0];
+  const newScenarioPath = actionSuite
+    ? `/app/scenarios/new?suite=${actionSuite.id}`
+    : '/app/scenarios/new';
   const cellId = searchParams.get('cell');
 
   if (!project) {
@@ -106,14 +108,14 @@ export function Matrix() {
         actions={
           <>
             <Link
-              to={firstSuite ? `/app/suites/${firstSuite.id}` : '/app/suites'}
+              to={actionSuite ? `/app/suites/${actionSuite.id}` : '/app/suites'}
               className="btn btn--secondary btn--md"
             >
               <Icon name="layers" size={17} />
               <span>Suite detail</span>
             </Link>
             <Link
-              to={firstSuite ? `/app/scenarios/new?suite=${firstSuite.id}` : '/app/scenarios/new'}
+              to={newScenarioPath}
               className="btn btn--primary btn--md"
             >
               <Icon name="plus" size={17} />
@@ -175,7 +177,7 @@ export function Matrix() {
             description="The matrix draws only from expected access checks you have written. Nothing is inferred from a database."
             action={
               <Link
-                to={firstSuite ? `/app/scenarios/new?suite=${firstSuite.id}` : '/app/scenarios/new'}
+                to={newScenarioPath}
                 className="btn btn--primary btn--md"
               >
                 Add an expected access check
