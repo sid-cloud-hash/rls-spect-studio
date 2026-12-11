@@ -6,6 +6,7 @@ import { Icon, type IconName } from '../components/ui/Icon';
 import { DemoTag } from '../components/ui/StatusPill';
 import { Modal } from '../components/ui/Modal';
 import { useDemo } from '../state/DemoStore';
+import { DEMO_STORAGE_MESSAGE } from '../state/demoStorage';
 import { useToast } from '../state/ToastProvider';
 import { initials } from '../lib/format';
 import { cx } from '../lib/cx';
@@ -31,7 +32,8 @@ const DENSITY: { value: SettingsShape['density']; label: string; hint: string; i
 
 export function Settings() {
   useDocumentTitle('Settings');
-  const { state, updateSettings, resetDemo } = useDemo();
+  const { state, updateSettings, setPersistence, storageStatus, retryStorageClear, resetDemo } =
+    useDemo();
   const { pushToast } = useToast();
   const navigate = useNavigate();
   const [displayName, setDisplayName] = useState(state.settings.displayName);
@@ -46,14 +48,20 @@ export function Settings() {
     }
     setNameError('');
     updateSettings({ displayName: displayName.trim() });
-    pushToast('Demo display name saved locally. No account or identity is created.', 'success');
+    pushToast(
+      'Demo display name updated for this session. See Demo storage for save status.',
+      'success',
+    );
   };
 
   const confirmReset = () => {
     resetDemo();
     setResetOpen(false);
     setDisplayName('Mira Chen');
-    pushToast('Demo reset to the seeded fictional fixtures. No database was touched.', 'success');
+    pushToast(
+      'Demo reset to the seeded fictional fixtures for this session. No database was touched.',
+      'success',
+    );
     navigate('/app');
   };
 
@@ -66,7 +74,7 @@ export function Settings() {
             Make the workbench <em className="serif-italic">yours.</em>
           </>
         }
-        description="Appearance, motion and density are saved in this browser only. These are demo preferences, not account settings."
+        description="Appearance, motion and density can be remembered in this browser only. These are demo preferences, not account settings."
         meta={
           <>
             <DemoTag />
@@ -91,7 +99,7 @@ export function Settings() {
                 Theme, motion and density
               </h2>
               <p className="panel__description">
-                Changes apply immediately and persist when “Remember demo changes” is on.
+                Changes apply immediately. Check Demo storage to confirm they were saved.
               </p>
             </div>
 
@@ -239,7 +247,7 @@ export function Settings() {
                 Demo storage
               </h2>
               <p className="panel__description">
-                Projects, checks, runs and preferences live under{' '}
+                When remembered, projects, checks, runs and preferences are stored under{' '}
                 <span className="mono">rls-spect-studio:v1</span> in this browser.
               </p>
             </div>
@@ -265,15 +273,8 @@ export function Settings() {
               <input
                 type="checkbox"
                 checked={state.settings.persistence}
-                onChange={(event) => {
-                  updateSettings({ persistence: event.target.checked });
-                  pushToast(
-                    event.target.checked
-                      ? 'Demo changes will be remembered in this browser.'
-                      : 'Remembering disabled. Stored demo changes were cleared; a reload starts fresh fixtures.',
-                    'info',
-                  );
-                }}
+                onChange={(event) => setPersistence(event.target.checked)}
+                aria-describedby="demo-storage-status"
               />
               <span className="switch" aria-hidden="true" />
               <span className="switch-field__copy">
@@ -284,6 +285,14 @@ export function Settings() {
                 </small>
               </span>
             </label>
+            <p className="muted small" id="demo-storage-status" role="status">
+              {DEMO_STORAGE_MESSAGE[storageStatus]}
+            </p>
+            {storageStatus === 'clear-failed' && (
+              <Button variant="secondary" onClick={retryStorageClear}>
+                Retry clearing saved demo data
+              </Button>
+            )}
             <div className="settings-danger">
               <div>
                 <h3>Reset demo</h3>
@@ -386,7 +395,10 @@ export function Settings() {
         <ul className="settings-reset-list">
           <li>Created demo projects, suites and scenarios are removed.</li>
           <li>Demo run history is replaced with the seeded examples.</li>
-          <li>Theme, motion, density, display name and persistence return to defaults.</li>
+          <li>
+            Theme, motion, density and display name return to defaults. Your remembering choice
+            stays the same.
+          </li>
           <li>No real database, account or file outside this browser is affected.</li>
         </ul>
       </Modal>

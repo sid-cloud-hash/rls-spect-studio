@@ -78,6 +78,35 @@ describe('route smoke rendering', () => {
     }
   });
 
+  it('keeps the selected project in matrix actions when it has no suites', () => {
+    const state = createInitialState();
+    const projectId = 'proj-commerce';
+    const load = vi.spyOn(demoState, 'loadPersistedState').mockReturnValue({
+      ...state,
+      activeProjectId: 'proj-atlas',
+      suites: state.suites.filter((suite) => suite.projectId !== projectId),
+      scenarios: state.scenarios.filter((scenario) => scenario.projectId !== projectId),
+    });
+
+    try {
+      const html = renderRoute(`/app/matrix?project=${projectId}`);
+      const links = html.match(/<a\b[^>]*>.*?<\/a>/g) ?? [];
+
+      expect(html).toContain('No checks in this scope yet');
+      expect(links.find((link) => link.includes('Suite detail'))).toContain(
+        `href="/app/suites?project=${projectId}"`,
+      );
+      expect(links.find((link) => link.includes('New scenario'))).toContain(
+        `href="/app/scenarios/new?project=${projectId}"`,
+      );
+      expect(links.find((link) => link.includes('Add an expected access check'))).toContain(
+        `href="/app/scenarios/new?project=${projectId}"`,
+      );
+    } finally {
+      load.mockRestore();
+    }
+  });
+
   it('keeps the demo boundary visible in the exported report view', () => {
     const html = renderRoute('/app/reports');
     expect(html).toContain('DEMO');
