@@ -6,6 +6,27 @@ All notable changes to this project are documented in this file. The format is b
 
 ## [Unreleased]
 
+### Added
+
+- Runtime preflight in generated pgTAP packs: before any fixture, the file aborts when the
+  table is missing, has RLS disabled, `authenticated` can bypass RLS or effectively owns the
+  table without `FORCE`, a user-defined trigger or rewrite rule could mask results, or INSERT,
+  schema or sequence privileges are missing.
+- Destructive negative controls for the local pgTAP harness (`scripts/run-pgtap-negative-controls.sh`).
+- Partitioned-table INSERT case (K) in the harness; the pack now has eleven assertions.
+- `foreign-scenario` exclusion: a check from another project or suite is never emitted.
+- Report-only dependency audit job that validates `npm audit` reports fail-closed.
+- Settings > Demo storage shows whether the latest change was saved or cleared, with a retry
+  button when clearing fails.
+- Product discovery, threat model and quality baseline documents in `docs/`.
+
+### Changed
+
+- Matrix actions stay scoped to the selected suite or project.
+- Resetting the demo keeps the "Remember demo changes" choice.
+- Stored passes require a complete TAP plan; evidence and audit validation close several
+  edge cases.
+
 ## [1.0.0] - 2026-12-09
 
 First public release.
