@@ -542,7 +542,7 @@ function MatrixGroup({
 }: {
   group: { table: string; rows: MatrixRow[] };
   schema: string;
-  definition?: TableDefinition;
+  definition: TableDefinition | undefined;
   selectedId: string | null;
   onSelect: (id: string) => void;
 }) {

@@ -10,3 +10,8 @@ yarn-error.log*
 Thumbs.db
 pgtap-output/
 audit-output/
+coverage/
+playwright-report/
+test-results/
+blob-report/
+*.tsbuildinfo

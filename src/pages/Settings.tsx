@@ -359,7 +359,7 @@ export function Settings() {
           <div className="callout callout--quiet">
             <Icon name="shield" size={18} />
             <p>
-              Phase 1 is a local demonstration. Nothing here certifies security or tests a real
+              This is a local workbench. Nothing here certifies security or tests a real
               Supabase database.
             </p>
           </div>

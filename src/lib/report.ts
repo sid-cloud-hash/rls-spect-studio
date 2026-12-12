@@ -88,6 +88,8 @@ export function buildReportDocument({
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'">
+<meta name="referrer" content="no-referrer">
 <title>${e(run.id)} · RLSpect Studio demo report</title>
 <style>
   :root { color-scheme: light; --ink: #17221d; --muted: #5b655d; --line: #d8d2c2; --paper: #f7f2e7; --accent: #216c57; --violet: #6654a4; }
@@ -197,7 +199,7 @@ export function buildReportDocument({
     <li>Unknown observations and absent evidence remain in review. They are never converted into “safe”.</li>
     <li>A mismatch is a question for investigation, not proof of a vulnerability. No policy is labelled vulnerable here.</li>
     <li>The Supabase <span class="mono">service_role</span> bypasses RLS. It appears only as privileged context and is excluded from scoring.</li>
-    <li>This Phase 1 workbench has no database connection, authentication or live RLS execution.</li>
+    <li>RLSpect Studio has no database connection, authentication or live RLS execution.</li>
   </ul>
 
   <footer class="doc-foot">

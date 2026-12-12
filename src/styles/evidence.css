@@ -710,7 +710,7 @@ table.data tr.row--fail td {
   .evidence-layout,
   .evidence-detail-grid,
   .evidence-banner {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
   }
 
   .evidence-stats {

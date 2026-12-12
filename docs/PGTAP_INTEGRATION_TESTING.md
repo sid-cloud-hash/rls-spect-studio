@@ -71,12 +71,17 @@ test transaction and removed by its `rollback`.
 | A | SELECT | `user-a` | allow | Owner can read its own row |
 | B | SELECT | `user-b` | deny | Non-owner cannot read a `user-a` row |
 | C | INSERT | `user-a` | allow | Owner can insert a row owned by itself |
-| D | INSERT | `user-b` | deny | Non-owner cannot insert a `user-a`-owned row (SQLSTATE 42501 with the exact RLS message) |
-| E | UPDATE | `user-a` | allow | Owner can update its own row |
+| D | INSERT | `user-b` | deny | Non-owner cannot insert a `user-a`-owned row (SQLSTATE 42501 **and** the exact RLS message) |
+| E | UPDATE | `user-a` | allow | Owner can update its own row, and moving it to `user-b` is rejected by WITH CHECK |
 | F | UPDATE | `user-b` | deny | Non-owner update affects zero rows |
 | G | DELETE | `user-b` | deny | Non-owner delete affects zero rows |
+| H | SELECT | `anon` | deny | An anonymous visitor cannot read a `user-a` row |
+| I | INSERT | `anon` | deny | An anonymous visitor cannot insert a `user-a`-owned row (42501 and the exact RLS message) |
+| J | DELETE | `user-a` | allow | Owner can delete its own row (rolled back inside the check) |
+| K | INSERT | `user-a` | allow | Owner can insert into the partitioned `public.events` table (leaf partition `events_p0`) |
 
-Cases B, D, F and G target the single deterministic fixture row owned by `user-a`; the deny-side
+Every deny case is a **cross-user deny**. Cases B, D, F and G target the single deterministic
+fixture row owned by `user-a`; the deny-side
 fixture owner is the other configured identity, not a synthetic user. That change is covered by
 unit tests in `src/lib/pgtap.test.ts` and `src/lib/e2e/harness.test.ts`.
 
@@ -86,15 +91,17 @@ unit tests in `src/lib/pgtap.test.ts` and `src/lib/e2e/harness.test.ts`.
 npm run test:e2e:generate
 ```
 
-The script parses `supabase/migrations/20261117090000_tasks_e2e.sql`, builds the imported project,
-suite and seven scenarios, calls `generateTestPack()`, and refuses to write anything unless:
+The script parses `supabase/migrations/20261117090000_tasks_e2e.sql` and
+`supabase/migrations/20261117200000_events_partitioned_e2e.sql`, builds the imported project,
+suite and eleven scenarios (A–G ownership cases, H/I anon SELECT/INSERT denies, J permitted
+DELETE, K partitioned-table INSERT), calls `generateTestPack()`, and refuses to write anything unless:
 
 - status is `generated`,
 - no scenario was excluded,
-- exactly seven assertions were produced.
+- exactly one assertion per case (eleven) was produced.
 
-Output is deterministic. CI regenerates the pack and fails on `git diff --exit-code --
-supabase/tests`, so a committed file cannot drift from the generator.
+Output is deterministic. CI regenerates the pack and fails if `git status --porcelain --
+supabase/tests` is not empty, so a committed file cannot drift from the generator.
 
 The header comment in the generated file says **UNEXECUTED** because that is the app's provenance
 statement at generation time: the application did not contact a database. The committed copy in
@@ -133,12 +140,13 @@ the per-assertion TAP detail:
  ok 8 - Scenario e2e-case-h: a permitted INSERT writes the owner row (owner_id = current user).
 ```
 
-Case D's `throws_ok` uses SQLSTATE `42501` **and** the exact message
-`new row violates row-level security policy for table "tasks"`. This run against PostgreSQL
-17.11 is the empirical check that those details are correct for the pinned stack; the previous
-`null` message, which would also accept a privilege error, is gone.
+This recording predates the current generator: it was made with `throws_ok(..., '42501', null,
+...)` for case D and without the ownership-hijack check in case E. The committed pack has since
+been regenerated (exact RLS message, `lives_ok` hijack check, "cross-user" descriptions, the
+runtime preflight, and eleven assertions: cases H–J add anon and permitted-DELETE checks and
+case K a partitioned-table INSERT) and is executed by CI; it has not been re-recorded here.
 
-The generated file also runs its dollar-quoted `do` preflight blocks between `select plan(8)`
+The generated file runs its dollar-quoted `do` preflight blocks between `select plan(11)`
 and the first fixture. The delimiter is chosen from the complete block body, so an imported
 identifier cannot terminate the block. The preflight is not counted in the plan; it raises an
 exception and aborts the file when the table is missing, not an ordinary/partitioned table,
@@ -222,7 +230,7 @@ database as disposable; `supabase stop --no-backup` discards it.
 
 ## Reading the output
 
-- `Result: PASS` with `Files=1, Tests=7` means all seven assertions passed and the preflight did
+- `Result: PASS` with `Files=1, Tests=11` means all eleven assertions passed and the preflight did
   not raise.
 - `RLSpect preflight failed: …` with `Result: FAIL` means the database did not meet the runtime
   precondition (missing table, wrong relkind, RLS disabled, a missing privilege, a bypassing
@@ -231,8 +239,21 @@ database as disposable; `supabase stop --no-backup` discards it.
 - A `not ok` line names the scenario and shows `have`/`want`. A failure means the observed access
   disagreed with the authored expectation. Investigate the policy or fixture; do not edit the
   expected outcome to force a pass.
-- `throws_ok` with `42501` and the exact `new row violates row-level security policy for table
-  "<name>"` message is the expected SQLSTATE and wording for an RLS `WITH CHECK` violation.
+- A denied INSERT uses `throws_ok(sql, '42501', 'new row violates row-level security policy for
+  table "tasks"', ...)` without `RETURNING`. SQLSTATE `42501` alone would also match a missing
+  GRANT (`permission denied for table tasks`); the exact message proves the INSERT policy's check
+  rejected the row. PostgreSQL evaluates the combined permissive check first and only a failing
+  RESTRICTIVE policy names itself, so the unnamed message is the one a cross-user insert raises.
+  The comparison assumes English server messages (`lc_messages`), the Supabase default.
+- The permitted UPDATE (case E) is one `lives_ok` around a `DO` block: the owner-preserving
+  update must affect exactly one row, and setting `owner_id` to the other user must raise that
+  same RLS message; any other outcome or error fails the assertion. The `DO` block runs as
+  `authenticated` and needs `USAGE` on `plpgsql` (granted to `PUBLIC` by default).
+- The denied UPDATE and DELETE (cases F and G) are each one `lives_ok` around a `DO` block that
+  raises if the write affected any row. The error escapes to `lives_ok`, whose subtransaction
+  rolls the write back, so with RLS disabled F and G are `not ok` and the fixture row is intact
+  for H. A setup `DO` block after the fixture insert aborts the file if the targeted row is
+  missing, so no deny check can pass against an absent row.
 - The transaction is rolled back whether assertions pass or fail. A failed run leaves no fixture
   behind.
 
@@ -241,9 +262,9 @@ database as disposable; `supabase stop --no-backup` discards it.
 `.github/workflows/pgtap-e2e.yml` runs on Ubuntu and:
 
 1. installs from the lockfile and generates the pack with `npm run test:e2e:generate`,
-2. fails if `git diff --exit-code -- supabase/tests` shows drift,
-3. installs Supabase CLI `3.1.0` with `supabase/setup-cli@v1` and reports `supabase --version`,
-4. starts the local stack and applies migrations with `supabase db reset`,
+2. fails if `git status --porcelain -- supabase/tests` shows changed or untracked files,
+3. installs Supabase CLI `3.1.0` with `supabase/setup-cli` (v1, pinned by SHA) and reports `supabase --version`,
+4. starts a fresh local stack with `supabase start`, which applies `supabase/migrations`,
 5. runs `scripts/verify-local-supabase.sh` to confirm the CLI is unlinked and the exact
    `supabase_db_rls-spect-e2e` container publishes the configured DB port on `127.0.0.1`,
 6. runs `supabase test db`, teeing the output to `pgtap-output/pgtap-test-db.txt`,
@@ -251,7 +272,12 @@ database as disposable; `supabase stop --no-backup` discards it.
    `RLSPECT_ALLOW_DISPOSABLE_RESET: '1'` (RLS off, INSERT revoked, BYPASSRLS, effective
    ownership, trigger, rewrite rule; each restored with `supabase db reset`), teeing the
    output to `pgtap-output/pgtap-negative-controls.txt`,
-8. stops the stack with `if: always()` and uploads `pgtap-output/` as an artifact.
+8. removes only the runtime preflight blocks from the CI working copy of the pack (the plan and
+   every assertion stay identical), disables RLS on `public.tasks`, reruns `supabase test db
+   --debug` into `pgtap-output/pgtap-rls-disabled.txt`, and runs
+   `scripts/check-rls-mutation.mjs`, which fails unless every deny assertion is `not ok`. The
+   preflight would otherwise abort the file before any assertion, which step 7 already proves,
+9. stops the stack with `if: always()` and uploads `pgtap-output/` as an artifact.
 
 ## Scenarios that cannot be generated safely
 
@@ -262,29 +288,31 @@ ones most likely to appear in practice:
 | Code | Why the harness cannot test it |
 | --- | --- |
 | `privileged-role` | `service_role` bypasses RLS; a pass there proves nothing about RLS |
-| `anon-grants-unknown` | Anonymous grants are not in the static import, so a denial cannot be attributed to RLS |
+| `anon-allow-unsupported` | Only anon **deny** checks are generated; a permitted anon check would need literal public policies and known grants |
 | `owner-not-provable` / `owner-column-ambiguous` | The owner comparison is not provably `column = auth.uid()` |
 | `restrictive-policy` | A restrictive policy could deny an expected-allow case |
 | `deny-not-provable` | An applicable policy is not an owner comparison, so a cross-user fixture proves nothing |
-| `delete-allow-unsupported` | A permitted delete would remove a fixture other assertions rely on |
 | `columns-incomplete` / `fixture-column-unknown` / `foreign-key-unknown` | Fixtures cannot be built safely |
 
 Excluded scenarios stay visible in the pack README. They are never counted as passes, and the
-harness script fails if any of its seven intended cases is excluded.
+harness script fails if any of its eleven intended cases is excluded.
 
 ## Known limitations
 
 - One table, one owner column, four permissive policies. Policies using joins, subqueries,
-  custom claims, roles other than `authenticated`, restrictive policies, triggers, or
+  custom claims, roles other than `authenticated` and `anon`, restrictive policies, triggers, or
   column-level privileges are outside the tested shapes. The preflight rejects enabled
   user-defined triggers and non-`_RETURN` rewrite rules even if a specific trigger would be
-  harmless.
+  harmless. The preflight checks the `authenticated` role only; the anon cases rely on RLS
+  being enabled (checked) and on the RLS-disabled mutation run.
 - The negative controls are destructive and local-only. `supabase db reset` drops and recreates
   the database; never run them against a project with data you need.
 - The preflight reads catalog conditions. It does not prove the policy's security intent or
   that the recorded target was honest; the target remains self-declared.
-- Static import cannot prove grants. The harness migration grants privileges explicitly;
-  other projects must provide equivalent grants themselves.
+- Static import cannot prove grants. The harness migration grants privileges explicitly
+  (including `select, insert` to `anon`, so the anon deny cases H and I can only pass through
+  RLS default-deny); other projects must provide equivalent grants themselves. A missing
+  grant makes a check error or fail, never pass.
 - pgTAP comes from the local stack image (1.3.3 with CLI 3.1.0). Upgrading the CLI may change the
   pgTAP version, and the generated header records the version the generator targets.
 - The generated pack sets the acting identity with `set local request.jwt.claim.sub`; this was

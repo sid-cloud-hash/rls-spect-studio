@@ -1,5 +1,5 @@
 :root {
-  --font-display: 'Fraunces', 'Iowan Old Style', Georgia, serif;
+  --font-display: 'Fraunces Variable', 'Fraunces', 'Iowan Old Style', Georgia, serif;
   --font-sans: 'IBM Plex Sans', 'Segoe UI', sans-serif;
   --font-mono: 'IBM Plex Mono', 'Cascadia Mono', monospace;
 
@@ -94,7 +94,7 @@
   --surface-inset: rgba(54, 47, 32, 0.045);
   --text: #152019;
   --text-2: #46514a;
-  --text-3: #717a72;
+  --text-3: #5c655e;
   --text-inverse: #f7f1e4;
   --line: rgba(22, 34, 27, 0.14);
   --line-strong: rgba(22, 34, 27, 0.24);

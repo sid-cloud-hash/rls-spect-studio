@@ -69,6 +69,7 @@ export function AppLayout() {
   const [drawerOpen, setDrawerOpen] = useState(false);
   const sidebarRef = useRef<HTMLElement>(null);
   const closeButtonRef = useRef<HTMLButtonElement>(null);
+  const menuButtonRef = useRef<HTMLButtonElement>(null);
   const breadcrumb = useBreadcrumb();
 
   const attentionCount = activeProject
@@ -91,6 +92,8 @@ export function AppLayout() {
   useEffect(() => {
     if (!drawerOpen) return;
     document.body.classList.add('drawer-open');
+    const sidebar = sidebarRef.current;
+    const menuButton = menuButtonRef.current;
     const frame = window.requestAnimationFrame(() => closeButtonRef.current?.focus());
 
     const handleKeyDown = (event: KeyboardEvent) => {
@@ -121,6 +124,11 @@ export function AppLayout() {
       window.cancelAnimationFrame(frame);
       document.body.classList.remove('drawer-open');
       document.removeEventListener('keydown', handleKeyDown);
+      // Return focus to the menu button unless the user already moved it elsewhere.
+      const active = document.activeElement;
+      if (!active || active === document.body || sidebar?.contains(active)) {
+        menuButton?.focus();
+      }
     };
   }, [drawerOpen]);
 
@@ -162,7 +170,7 @@ export function AppLayout() {
           <span className="mono">Demo workspace</span>
           <strong>Lattice field notes</strong>
           <span className="sidebar__workspace-meta">
-            <DemoTag /> Phase 1 · local only
+            <DemoTag /> Local only
           </span>
         </div>
 
@@ -174,7 +182,7 @@ export function AppLayout() {
                 <NavLink
                   key={item.to}
                   to={item.to}
-                  end={item.end}
+                  end={item.end ?? false}
                   className={({ isActive }) => cx('side-nav__item', isActive && 'is-active')}
                   onClick={() => setDrawerOpen(false)}
                 >
@@ -200,8 +208,8 @@ export function AppLayout() {
             <Icon name="shield" size={15} />
             <p>Fictional fixtures only. No production database is connected.</p>
           </div>
-          <Link to="/app/settings" className="sidebar__user" aria-label="Open demo profile settings">
-            <span className="avatar">{initials(state.settings.displayName)}</span>
+          <Link to="/app/settings" className="sidebar__user">
+            <span className="avatar" aria-hidden="true">{initials(state.settings.displayName)}</span>
             <span className="sidebar__user-copy">
               <strong>{state.settings.displayName}</strong>
               <small>Demo profile</small>
@@ -215,6 +223,7 @@ export function AppLayout() {
         <header className="app-topbar">
           <div className="app-topbar__left">
             <button
+              ref={menuButtonRef}
               type="button"
               className="topbar-menu"
               onClick={() => setDrawerOpen(true)}
@@ -255,9 +264,10 @@ export function AppLayout() {
             <Link
               to="/app/settings"
               className="avatar avatar--sm"
-              aria-label={`Open settings for ${state.settings.displayName}`}
             >
-              {initials(state.settings.displayName)}
+              {/* No aria-label: the accessible name must contain the visible initials (WCAG 2.5.3). */}
+              <span aria-hidden="true">{initials(state.settings.displayName)}</span>
+              <span className="sr-only">Open settings for {state.settings.displayName}</span>
             </Link>
           </div>
         </header>
@@ -267,7 +277,7 @@ export function AppLayout() {
         </main>
 
         <footer className="app-footer">
-          <span>RLSpect Studio · Phase 1 demo</span>
+          <span>RLSpect Studio · local workbench</span>
           <span>
             All checks, identities and outcomes are fictional. No database was queried.
           </span>

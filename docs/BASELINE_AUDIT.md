@@ -1,17 +1,19 @@
 # RLSpect Studio — Baseline Audit
 
+> Historical pre-1.0 audit record. Findings and figures reflect the repository at the time of each audit phase, not the current release; see `CHANGELOG.md` for what changed since.
+
 - Audit date: 2026-11-16
 - Auditor role: lead engineer review
 - Scope: repository state, architecture, demo/real boundaries, verification, risks
 - Expected commit: `a5f25ff` — observed commit: `a5f25ff`
-- Code changes in this phase: none. Only this document and `docs/PHASE_2_PLAN.md` were added.
+- Code changes in this phase: none. Only this document and an internal phase-2 plan (since removed) were added.
 
 ## 1. Repository state
 
 | Item | Observed |
 | --- | --- |
-| Repository root | `C:/Users/Hp/Documents/Qoder/2026-11-16/ff31ab8b` |
-| Origin | `https://github.com/sid-cloud-hash/rls-spect-studio.git` |
+| Repository root | local working copy (path omitted) |
+| Origin | project GitHub repository |
 | Branch | `main` |
 | HEAD | `a5f25ff feat: RLSpect Studio Phase 1 demo workbench` |
 | Working tree at audit start | clean (`git status --short` produced no entries) |
@@ -306,7 +308,7 @@ Resolution (Phase 4): the suite grew from 11 to 86 tests, still without jsdom. R
 
 ## 12. Changes made in this phase
 
-- Added `docs/BASELINE_AUDIT.md` (this file) and `docs/PHASE_2_PLAN.md`.
+- Added `docs/BASELINE_AUDIT.md` (this file) and an internal phase-2 plan (since removed).
 - Regenerated ignored `dist/` by running the required build.
 - No application source, dependency, lockfile, database or deployment configuration was modified.
 - No commit or push was performed.
@@ -368,9 +370,9 @@ storage events or layout.
 - **CI not yet observed running.** The workflow exists and mirrors the verified local
   sequence, but its first remote run happens after this commit is pushed. Local status is
   green; remote status is unverified until then.
-- **Bundle size warning.** The production JS chunk is 503.80 kB (140.63 kB gzip), above
-  Vite's 500 kB warning. No code splitting is configured. This is a performance/maintenance
-  item, not a correctness defect.
+- **Bundle size warning.** At the time of this audit the production JS chunk was above
+  Vite's 500 kB warning. Bundle size is now tracked in the CI build output rather than in
+  this document. This is a performance/maintenance item, not a correctness defect.
 - **No lint gate.** TypeScript strict mode and tests are the static gates. No ESLint
   configuration exists.
 - **Automated accessibility and interactive UI coverage remain absent.** Accessibility was

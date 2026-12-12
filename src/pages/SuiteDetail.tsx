@@ -292,7 +292,7 @@ export function SuiteDetail() {
                 description="Add checks for anon, signed-in customers or staff to see coverage here."
               />
             ) : (
-              <div className="table-scroll">
+              <div className="table-scroll" role="region" aria-label="Scrollable table" tabIndex={0}>
                 <table className="data">
                   <thead>
                     <tr>
@@ -511,7 +511,7 @@ export function SuiteDetail() {
               }
             />
           ) : (
-            <div className="table-scroll table-scroll--scenarios">
+            <div className="table-scroll table-scroll--scenarios" role="region" aria-label="Scrollable table" tabIndex={0}>
               <table className="data scenario-table">
                 <caption className="sr-only">
                   Demo scenarios in {suite.name}. Expected access is user-authored; observed
