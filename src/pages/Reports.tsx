@@ -27,11 +27,21 @@ export function Reports() {
   useDocumentTitle('Reports');
   const { state } = useDemo();
   const { pushToast } = useToast();
-  const [searchParams] = useSearchParams();
+  const [searchParams, setSearchParams] = useSearchParams();
+  const kind: ReportKind = searchParams.get('type') === 'verified' ? 'verified' : 'demo';
 
-  const [kind, setKind] = useState<ReportKind>(
-    searchParams.get('type') === 'verified' ? 'verified' : 'demo',
-  );
+  const changeKind = (next: ReportKind) => {
+    if (next === kind) return;
+    const params = new URLSearchParams(searchParams);
+    if (next === 'verified') {
+      params.set('type', 'verified');
+      params.delete('run');
+    } else {
+      params.delete('type');
+      params.delete('evidence');
+    }
+    setSearchParams(params);
+  };
 
   const allRuns = [...state.runs].sort((a, b) => b.startedAt.localeCompare(a.startedAt));
   const completeRuns = allRuns.filter((run) => run.status === 'complete');
@@ -59,7 +69,7 @@ export function Reports() {
   if (kind === 'verified') {
     return (
       <VerifiedReports
-        onKindChange={setKind}
+        onKindChange={changeKind}
         demoCount={completeRuns.length}
         verifiedCount={verifiedCount}
       />
@@ -133,7 +143,7 @@ export function Reports() {
 
       <ReportTabs
         kind="demo"
-        onChange={setKind}
+        onChange={changeKind}
         demoCount={completeRuns.length}
         verifiedCount={verifiedCount}
       />

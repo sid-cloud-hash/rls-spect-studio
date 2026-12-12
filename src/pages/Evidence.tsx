@@ -1034,10 +1034,12 @@ export function EvidenceDetail() {
           All evidence records
         </Link>
         <div className="evidence-records-bar__actions">
-          <Link className="quiet-link" to={`/app/reports?type=verified&evidence=${encodeURIComponent(evidence.id)}`}>
-            Open verified report
-            <Icon name="arrow-up-right" size={13} />
-          </Link>
+          {evidence.status !== 'invalid' ? (
+            <Link className="quiet-link" to={`/app/reports?type=verified&evidence=${encodeURIComponent(evidence.id)}`}>
+              Open verified report
+              <Icon name="arrow-up-right" size={13} />
+            </Link>
+          ) : null}
           {confirmRemove ? (
             <>
               <Button variant="danger" size="sm" icon="x" onClick={remove}>
