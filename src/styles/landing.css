@@ -1066,8 +1066,8 @@
   text-transform: none;
 }
 
-.deny-text {
-  color: var(--fail) !important;
+.scenario-card__rows b.deny-text {
+  color: var(--fail);
 }
 
 .scenario-card > p {

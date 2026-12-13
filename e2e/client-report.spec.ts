@@ -22,7 +22,7 @@ test('reviews the vulnerable sample and downloads a client report', async ({ pag
     page.getByRole('button', { name: 'Download client report' }).click(),
   ]);
   expect(download.suggestedFilename()).toMatch(/^rlspect-notely-rls-review-\d{4}-\d{2}-\d{2}\.html$/);
-  const html = await readFile(await download.path(), 'utf8');
-  expect(html).toContain('Sample Analyst');
-  expect(html).toContain('RLS-004');
+  const markup = await readFile(await download.path(), 'utf8');
+  expect(markup).toContain('Sample Analyst');
+  expect(markup).toContain('RLS-004');
 });

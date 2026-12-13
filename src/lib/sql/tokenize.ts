@@ -50,7 +50,7 @@ function isRoutineHeader(words: string[]): boolean {
 function escapePrefixedString(text: string, quoteIndex: number): boolean {
   const previous = text[quoteIndex - 1];
   if (previous !== 'E' && previous !== 'e') return false;
-  const before = text[quoteIndex - 2];
+  const before = quoteIndex >= 2 ? text[quoteIndex - 2] : undefined;
   return before === undefined || !/[A-Za-z0-9_$]/.test(before);
 }
 

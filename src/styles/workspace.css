@@ -2835,13 +2835,13 @@ table.data tr.is-flagged {
   vertical-align: bottom;
 }
 
-.matrix-table__corner {
+.matrix-table thead th.matrix-table__corner {
   width: 108px;
   color: var(--text-3);
   font-family: var(--font-mono);
   font-size: 0.5rem;
   letter-spacing: 0.08em;
-  text-align: left !important;
+  text-align: left;
   text-transform: uppercase;
 }
 
@@ -3437,7 +3437,7 @@ button.matrix-cell:hover {
 .builder-form {
   display: grid;
   gap: 0;
-  padding: 0 !important;
+  padding: 0;
   overflow: hidden;
 }
 
@@ -3929,8 +3929,8 @@ button.matrix-cell:hover {
   background: var(--surface-2);
 }
 
-.result-detail-row > td {
-  padding: 0 !important;
+table.data .result-detail-row > td {
+  padding: 0;
   background: var(--surface-inset);
 }
 
@@ -6185,6 +6185,7 @@ button.matrix-cell:hover {
 }
 
 /* Keep the workspace steady when motion is reduced. */
+/* stylelint-disable declaration-no-important -- reduced motion must beat each component's own transition. */
 
 [data-motion='reduced'] .matrix-cell,
 [data-motion='reduced'] .suite-card,
@@ -6214,3 +6215,4 @@ button.matrix-cell:hover {
     transition: none !important;
   }
 }
+/* stylelint-enable declaration-no-important */

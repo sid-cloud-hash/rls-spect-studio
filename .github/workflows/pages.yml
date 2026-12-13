@@ -61,7 +61,8 @@ jobs:
     timeout-minutes: 10
     permissions:
       pages: write
-      id-token: write
+      # OIDC permission that actions/deploy-pages needs; it grants no stored secret.
+      id-token: write # nosemgrep
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}

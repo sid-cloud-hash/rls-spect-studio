@@ -18,7 +18,10 @@ import './styles/test-pack.css';
 import './styles/evidence.css';
 import './styles/print.css';
 
-createRoot(document.getElementById('root')!).render(
+const rootElement = document.getElementById('root');
+if (!rootElement) throw new Error('RLSpect Studio needs a #root element to render into.');
+
+createRoot(rootElement).render(
   <StrictMode>
     <App />
   </StrictMode>,

@@ -30,7 +30,7 @@ export function initials(name: string): string {
   if (parts.length === 0) return 'MC';
   return parts
     .slice(0, 2)
-    .map((part) => part[0]?.toUpperCase() ?? '')
+    .map((part) => part.charAt(0).toUpperCase())
     .join('');
 }
 

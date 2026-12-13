@@ -9,9 +9,9 @@ for (const path of ['/', '/app']) {
     });
     page.on('pageerror', (error) => problems.push(error.message));
     await page.addInitScript(() => {
-      document.addEventListener('securitypolicyviolation', (event) =>
-        console.error(`CSP violation: ${event.violatedDirective} ${event.blockedURI}`),
-      );
+      document.addEventListener('securitypolicyviolation', (event) => {
+        console.error(`CSP violation: ${event.violatedDirective} ${event.blockedURI}`);
+      });
     });
 
     await page.goto(path);

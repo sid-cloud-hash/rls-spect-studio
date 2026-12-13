@@ -108,7 +108,7 @@ export function SuiteDetail() {
     return true;
   });
 
-  const latestRun = runs[0];
+  const latestRun = runs.at(0);
 
   const identityRows = IDENTITIES.map((identity) => {
     const items = scenarios.filter((scenario) => scenario.identityId === identity.id);
@@ -173,7 +173,7 @@ export function SuiteDetail() {
           type="button"
           className={cx('section-tab', tab === 'overview' && 'is-active')}
           aria-current={tab === 'overview' ? 'page' : undefined}
-          onClick={() => setTab('overview')}
+          onClick={() => { setTab('overview'); }}
         >
           Overview
         </button>
@@ -181,7 +181,7 @@ export function SuiteDetail() {
           type="button"
           className={cx('section-tab', tab === 'scenarios' && 'is-active')}
           aria-current={tab === 'scenarios' ? 'page' : undefined}
-          onClick={() => setTab('scenarios')}
+          onClick={() => { setTab('scenarios'); }}
         >
           Scenarios <span className="section-tab__count">{scenarios.length}</span>
         </button>
@@ -189,7 +189,7 @@ export function SuiteDetail() {
           type="button"
           className={cx('section-tab', tab === 'matrix' && 'is-active')}
           aria-current={tab === 'matrix' ? 'page' : undefined}
-          onClick={() => setTab('matrix')}
+          onClick={() => { setTab('matrix'); }}
         >
           Access matrix
         </button>
@@ -261,10 +261,10 @@ export function SuiteDetail() {
                   </div>
                 </div>
                 <div className="suite-signal__actions">
-                  <Button variant="secondary" size="sm" icon="grid" onClick={() => setTab('matrix')}>
+                  <Button variant="secondary" size="sm" icon="grid" onClick={() => { setTab('matrix'); }}>
                     Inspect access matrix
                   </Button>
-                  <Button variant="ghost" size="sm" onClick={() => setTab('scenarios')}>
+                  <Button variant="ghost" size="sm" onClick={() => { setTab('scenarios'); }}>
                     Review scenarios
                     <Icon name="arrow-right" size={15} />
                   </Button>
@@ -422,7 +422,7 @@ export function SuiteDetail() {
               <span>Identity</span>
               <select
                 value={identityFilter}
-                onChange={(event) => setIdentityFilter(event.target.value)}
+                onChange={(event) => { setIdentityFilter(event.target.value); }}
               >
                 <option value="all">All identities</option>
                 {IDENTITIES.map((identity) => (
@@ -436,8 +436,7 @@ export function SuiteDetail() {
               <span>Operation</span>
               <select
                 value={operationFilter}
-                onChange={(event) =>
-                  setOperationFilter(event.target.value as 'all' | Operation)
+                onChange={(event) => { setOperationFilter(event.target.value as 'all' | Operation); }
                 }
               >
                 <option value="all">All operations</option>
@@ -451,8 +450,7 @@ export function SuiteDetail() {
               <span>Outcome</span>
               <select
                 value={outcomeFilter}
-                onChange={(event) =>
-                  setOutcomeFilter(event.target.value as 'all' | Outcome)
+                onChange={(event) => { setOutcomeFilter(event.target.value as 'all' | Outcome); }
                 }
               >
                 <option value="all">All outcomes</option>

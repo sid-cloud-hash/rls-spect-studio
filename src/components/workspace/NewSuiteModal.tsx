@@ -70,7 +70,7 @@ export function NewSuiteModal({
           <input
             id="suite-name"
             value={name}
-            onChange={(event) => setName(event.target.value)}
+            onChange={(event) => { setName(event.target.value); }}
             placeholder="e.g. Invoice visibility"
             aria-invalid={Boolean(error)}
             aria-describedby={error ? 'suite-name-error' : undefined}
@@ -90,7 +90,7 @@ export function NewSuiteModal({
             id="suite-description"
             rows={3}
             value={description}
-            onChange={(event) => setDescription(event.target.value)}
+            onChange={(event) => { setDescription(event.target.value); }}
             placeholder="Which access boundary should this demo suite make visible?"
           />
         </div>

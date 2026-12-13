@@ -43,7 +43,7 @@ test('a verified report never substitutes another record for an explicit unavail
   await page.goto(`${report}&evidence=${encodeURIComponent(first)}`);
   await expect(page.getByLabel('Execution evidence', { exact: true })).toHaveValue(first);
   await page.getByLabel('Execution evidence', { exact: true }).selectOption(second);
-  await expect(page).toHaveURL(new RegExp(`evidence=${second}$`));
+  await expect(page).toHaveURL((url) => url.searchParams.get('evidence') === second);
   await expect(page.getByLabel('Execution evidence', { exact: true })).toHaveValue(second);
   const download = page.waitForEvent('download');
   await page.getByRole('button', { name: 'Download HTML' }).click();

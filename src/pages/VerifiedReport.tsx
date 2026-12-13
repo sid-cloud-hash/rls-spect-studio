@@ -47,7 +47,7 @@ export function ReportTabs({
         role="tab"
         aria-selected={kind === 'demo'}
         className={cx('report-kind__tab', kind === 'demo' && 'is-active')}
-        onClick={() => onChange('demo')}
+        onClick={() => { onChange('demo'); }}
       >
         <DemoTag />
         <span className="report-kind__label">
@@ -60,7 +60,7 @@ export function ReportTabs({
         role="tab"
         aria-selected={kind === 'verified'}
         className={cx('report-kind__tab', kind === 'verified' && 'is-active')}
-        onClick={() => onChange('verified')}
+        onClick={() => { onChange('verified'); }}
       >
         <span className="chip chip--plain">VERIFIED</span>
         <span className="report-kind__label">
@@ -126,13 +126,13 @@ export function VerifiedReports({
     if (!evidence) return;
     generateInsights(evidence)
       .then((current) => {
-        const html = buildVerifiedReportDocument({
+        const markup = buildVerifiedReportDocument({
           evidence,
           insights: current,
           preparedBy: author,
           generatedAt,
         });
-        downloadText(verifiedReportFileName(evidence), html, 'text/html;charset=utf-8');
+        downloadText(verifiedReportFileName(evidence), markup, 'text/html;charset=utf-8');
         pushToast('Verified execution report downloaded. It contains imported evidence only.', 'success');
       })
       .catch(() => {
@@ -264,7 +264,7 @@ export function VerifiedReports({
                   id="verified-author"
                   value={preparedBy}
                   maxLength={60}
-                  onChange={(event) => setPreparedBy(event.target.value)}
+                  onChange={(event) => { setPreparedBy(event.target.value); }}
                 />
                 <p className="field-hint">
                   Local metadata only. This does not authenticate the execution.

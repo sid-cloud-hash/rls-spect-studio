@@ -1,4 +1,5 @@
 /* Print only the report paper, never the workspace chrome. */
+/* stylelint-disable declaration-no-important -- print overrides must beat screen styles of any specificity, so the printout never shows dark backgrounds or app chrome. */
 
 @media print {
   @page {

@@ -57,11 +57,11 @@ export function TestPack() {
   const project =
     importedProjects.find((item) => item.id === projectChoice) ??
     importedProjects.find((item) => item.id === activeProject?.id) ??
-    importedProjects[0];
+    importedProjects.at(0);
 
   const suites = project ? state.suites.filter((suite) => suite.projectId === project.id) : [];
   const [suiteChoice, setSuiteChoice] = useState('');
-  const suite = suites.find((item) => item.id === suiteChoice) ?? suites[0];
+  const suite = suites.find((item) => item.id === suiteChoice) ?? suites.at(0);
   const suiteScenarios = useMemo(
     () => (suite ? state.scenarios.filter((scenario) => scenario.suiteId === suite.id) : []),
     [state.scenarios, suite],
@@ -163,11 +163,19 @@ export function TestPack() {
                 variant="secondary"
                 icon="download"
                 disabled={!pack.sqlFile}
-                onClick={() => pack.sqlFile && downloadFile(pack.sqlFile, pushToast)}
+                onClick={() => {
+                  if (pack.sqlFile) downloadFile(pack.sqlFile, pushToast);
+                }}
               >
                 Download SQL
               </Button>
-              <Button variant="primary" icon="download" onClick={() => downloadFile(pack.readme, pushToast)}>
+              <Button
+                variant="primary"
+                icon="download"
+                onClick={() => {
+                  downloadFile(pack.readme, pushToast);
+                }}
+              >
                 Download README
               </Button>
             </>
@@ -268,7 +276,7 @@ export function TestPack() {
             <Link
               className="btn btn--primary btn--md"
               to="/app/scenarios/new"
-              onClick={() => setActiveProject(project.id)}
+              onClick={() => { setActiveProject(project.id); }}
             >
               <Icon name="plus" size={17} />
               <span>Add a check</span>
@@ -291,7 +299,7 @@ export function TestPack() {
               <Link
                 className="btn btn--ghost btn--sm"
                 to="/app/scenarios/new"
-                onClick={() => setActiveProject(project.id)}
+                onClick={() => { setActiveProject(project.id); }}
               >
                 <Icon name="plus" size={15} />
                 <span>Add check</span>
@@ -361,7 +369,7 @@ export function TestPack() {
                     role="tab"
                     aria-selected={tab === 'sql'}
                     className={cx('test-pack__tab', tab === 'sql' && 'is-active')}
-                    onClick={() => setTab('sql')}
+                    onClick={() => { setTab('sql'); }}
                   >
                     SQL test file
                   </button>
@@ -370,7 +378,7 @@ export function TestPack() {
                     role="tab"
                     aria-selected={tab === 'readme'}
                     className={cx('test-pack__tab', tab === 'readme' && 'is-active')}
-                    onClick={() => setTab('readme')}
+                    onClick={() => { setTab('readme'); }}
                   >
                     README
                   </button>
@@ -378,7 +386,13 @@ export function TestPack() {
                 <div className="test-pack__preview-meta">
                   {activeFile ? <span className="mono test-pack__path">{activeFile.name}</span> : null}
                   {pack.status === 'generated' ? <span className="chip chip--warn">UNEXECUTED</span> : null}
-                  <Button variant="quiet" size="sm" icon="copy" onClick={copyPreview} disabled={!activeFile}>
+                  <Button
+                    variant="quiet"
+                    size="sm"
+                    icon="copy"
+                    onClick={() => { void copyPreview(); }}
+                    disabled={!activeFile}
+                  >
                     {copyState === 'copied' ? 'Copied' : copyState === 'failed' ? 'Copy failed' : 'Copy'}
                   </Button>
                   {activeFile ? (
@@ -386,7 +400,7 @@ export function TestPack() {
                       variant="secondary"
                       size="sm"
                       icon="download"
-                      onClick={() => downloadFile(activeFile, pushToast)}
+                      onClick={() => { downloadFile(activeFile, pushToast); }}
                     >
                       Download
                     </Button>

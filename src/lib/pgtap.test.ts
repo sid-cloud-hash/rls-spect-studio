@@ -4,6 +4,7 @@ import { DEMO_SIMULATION_PROVENANCE } from './engine';
 import { generateTestPack, IDENTITY_UUIDS, OTHER_USER_UUID } from './pgtap';
 import { parseMigrationFiles } from './sqlImport';
 import type { Operation, Project, Scenario, Suite } from './types';
+import { expectDefined } from '../test/expectDefined';
 
 const OWNER_TABLE_SQL = [
   'CREATE TABLE public.tasks (',
@@ -127,7 +128,7 @@ describe('pgTAP test pack generation', () => {
     expect(pack.excluded).toEqual([]);
     expect(pack.assertions).toBe(scenarios.length);
     expect(pack.sqlFile?.name).toMatch(/^supabase\/tests\/.*_rls_test\.sql$/);
-    expect(pack.readme?.name).toMatch(/^supabase\/tests\/.*_README\.md$/);
+    expect(pack.readme.name).toMatch(/^supabase\/tests\/.*_README\.md$/);
 
     const sql = pack.sqlFile?.contents ?? '';
     expect(sql).toContain('begin;');
@@ -157,7 +158,7 @@ describe('pgTAP test pack generation', () => {
     expect(sql).not.toContain('drop table');
     expect(sql).not.toContain('truncate');
 
-    const readme = pack.readme?.contents ?? '';
+    const readme = pack.readme.contents;
     expect(readme).toContain('# pgTAP test pack');
     expect(readme).toContain('UNEXECUTED');
     expect(readme).toContain('supabase test db');
@@ -248,7 +249,7 @@ describe('pgTAP test pack generation', () => {
     expect(pack.generated).toEqual([]);
     expect(pack.status).toBe('empty');
     expect(pack.sqlFile).toBeNull();
-    expect(pack.readme?.contents).toContain('Cannot generate safely');
+    expect(pack.readme.contents).toContain('Cannot generate safely');
 
     const privileged = pack.excluded.find((item) => item.scenarioId === scenarios[0].id);
     expect(privileged?.code).toBe('privileged-role');
@@ -391,7 +392,7 @@ describe('pgTAP test pack generation', () => {
     expect(fixtureRows).toHaveLength(1);
     expect(fixtureRows[0]).toContain(`'${ownerA}'`);
     expect(sql).not.toContain(OTHER_USER_UUID);
-    expect(pack.readme?.contents).toContain(ownerA);
+    expect(pack.readme.contents).toContain(ownerA);
 
     const insertDeny =
       packFor([
@@ -655,7 +656,7 @@ describe('pgTAP test pack generation', () => {
     const first = packFor(scenarios);
     const second = packFor(scenarios);
     expect(first.sqlFile?.contents).toBe(second.sqlFile?.contents);
-    expect(first.readme?.contents).toBe(second.readme?.contents);
+    expect(first.readme.contents).toBe(second.readme.contents);
 
     const sql = first.sqlFile?.contents ?? '';
     expect(sql).not.toMatch(/(?:password|secret|api[_-]?key|jwt_secret)=/i);
@@ -851,7 +852,7 @@ describe('pgTAP generator: PostgreSQL RLS semantics', () => {
 
   it('routes the inventory timestamp through comment sanitisation', () => {
     const project = importedProject();
-    project.importedInventory!.importedAt = '2026-11-16\nselect 1; --';
+    expectDefined(project.importedInventory, 'imported inventory').importedAt = '2026-11-16\nselect 1; --';
     const sql =
       packFor([scenario({ table, operation: 'SELECT', identityId: 'user-a', expected: 'allow' })], project)
         .sqlFile?.contents ?? '';

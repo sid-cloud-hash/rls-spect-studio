@@ -78,11 +78,11 @@ export function EvidenceImport() {
   const project =
     importedProjects.find((item) => item.id === projectChoice) ??
     importedProjects.find((item) => item.id === activeProject?.id) ??
-    importedProjects[0];
+    importedProjects.at(0);
 
   const suites = project ? state.suites.filter((suite) => suite.projectId === project.id) : [];
   const [suiteChoice, setSuiteChoice] = useState('');
-  const suite = suites.find((item) => item.id === suiteChoice) ?? suites[0];
+  const suite = suites.find((item) => item.id === suiteChoice) ?? suites.at(0);
   const suiteScenarios = useMemo(
     () => (suite ? state.scenarios.filter((scenario) => scenario.suiteId === suite.id) : []),
     [state.scenarios, suite],
@@ -151,7 +151,6 @@ export function EvidenceImport() {
   const history = [...state.evidence].sort((a, b) => b.createdAt.localeCompare(a.createdAt));
 
   const ingest = async (file: File) => {
-    if (!file) return;
     if (file.size === 0) {
       setErrors([`“${file.name}” is empty. Nothing was imported.`]);
       return;
@@ -205,7 +204,7 @@ export function EvidenceImport() {
   const onDrop = (event: DragEvent<HTMLLabelElement>) => {
     event.preventDefault();
     setDragActive(false);
-    const file = event.dataTransfer.files?.[0];
+    const file = event.dataTransfer.files.item(0);
     if (file) void ingest(file);
   };
 
@@ -333,7 +332,7 @@ export function EvidenceImport() {
                   <pre className="evidence-meta-lines" aria-label="Local evidence metadata">
                     {metadataBlock}
                   </pre>
-                  <Button variant="secondary" size="sm" icon="copy" onClick={copyMetadata}>
+                  <Button variant="secondary" size="sm" icon="copy" onClick={() => { void copyMetadata(); }}>
                     Copy local evidence metadata
                   </Button>
                 </div>
@@ -346,7 +345,7 @@ export function EvidenceImport() {
                 event.preventDefault();
                 setDragActive(true);
               }}
-              onDragLeave={() => setDragActive(false)}
+              onDragLeave={() => { setDragActive(false); }}
               onDrop={onDrop}
             >
               <input
@@ -355,7 +354,7 @@ export function EvidenceImport() {
                 accept={ACCEPT}
                 className="sr-only"
                 disabled={busy}
-                onChange={(event) => onPick(event.target.files)}
+                onChange={(event) => { onPick(event.target.files); }}
               />
               <span className="evidence-drop__icon" aria-hidden="true">
                 <Icon name="upload" size={22} />
@@ -606,13 +605,13 @@ export function EvidenceDetail() {
     }
     generateInsights(evidence)
       .then((current) => {
-        const html = buildVerifiedReportDocument({
+        const markup = buildVerifiedReportDocument({
           evidence,
           insights: current,
           preparedBy,
           generatedAt: new Date(),
         });
-        downloadText(verifiedReportFileName(evidence), html, 'text/html;charset=utf-8');
+        downloadText(verifiedReportFileName(evidence), markup, 'text/html;charset=utf-8');
         pushToast('Standalone verified execution report downloaded.', 'success');
       })
       .catch(() => {
@@ -950,7 +949,7 @@ export function EvidenceDetail() {
                     key={`${assertion.number ?? 'n'}-${index}`}
                     className={cx(assertion.result === 'fail' && 'row--fail')}
                   >
-                    <td className="mono">{assertion.number === null ? '—' : assertion.number}</td>
+                    <td className="mono">{assertion.number ?? '—'}</td>
                     <td>
                       <span className={cx('evidence-result', `evidence-result--${assertion.result}`)}>
                         {assertionResultLabels[assertion.result]}
@@ -1045,12 +1044,12 @@ export function EvidenceDetail() {
               <Button variant="danger" size="sm" icon="x" onClick={remove}>
                 Remove record
               </Button>
-              <Button variant="quiet" size="sm" onClick={() => setConfirmRemove(false)}>
+              <Button variant="quiet" size="sm" onClick={() => { setConfirmRemove(false); }}>
                 Cancel
               </Button>
             </>
           ) : (
-            <Button variant="quiet" size="sm" onClick={() => setConfirmRemove(true)}>
+            <Button variant="quiet" size="sm" onClick={() => { setConfirmRemove(true); }}>
               Remove from history
             </Button>
           )}

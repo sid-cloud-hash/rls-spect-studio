@@ -47,7 +47,7 @@ export function Reports() {
   const completeRuns = allRuns.filter((run) => run.status === 'complete');
   const requestedRun = state.runs.find((run) => run.id === searchParams.get('run'));
   const initialRun =
-    completeRuns.find((run) => run.id === searchParams.get('run')) ?? completeRuns[0];
+    completeRuns.find((run) => run.id === searchParams.get('run')) ?? completeRuns.at(0);
 
   const [runId, setRunId] = useState(initialRun?.id ?? '');
   const [preparedBy, setPreparedBy] = useState(state.settings.displayName || 'Demo operator');
@@ -96,8 +96,8 @@ export function Reports() {
   const downloadReport = () => {
     const payload = reportPayload();
     if (!payload) return;
-    const html = buildReportDocument(payload);
-    downloadText(reportFileName(payload.run), html, 'text/html;charset=utf-8');
+    const markup = buildReportDocument(payload);
+    downloadText(reportFileName(payload.run), markup, 'text/html;charset=utf-8');
     pushToast(
       'Standalone demo report downloaded. It contains fictional data and no live results.',
       'success',
@@ -227,7 +227,7 @@ export function Reports() {
                   id="report-author"
                   value={preparedBy}
                   maxLength={60}
-                  onChange={(event) => setPreparedBy(event.target.value)}
+                  onChange={(event) => { setPreparedBy(event.target.value); }}
                 />
                 <p className="field-hint">Fictional demo metadata. Not verified identity.</p>
               </div>
@@ -236,7 +236,7 @@ export function Reports() {
                 <input
                   type="checkbox"
                   checked={includeReviewQueue}
-                  onChange={(event) => setIncludeReviewQueue(event.target.checked)}
+                  onChange={(event) => { setIncludeReviewQueue(event.target.checked); }}
                 />
                 <span>
                   Include review queue notes
@@ -251,7 +251,7 @@ export function Reports() {
                 <Button icon="download" onClick={downloadReport}>
                   Download HTML
                 </Button>
-                <Button variant="ghost" icon="copy" onClick={copySummary}>
+                <Button variant="ghost" icon="copy" onClick={() => { void copySummary(); }}>
                   Copy summary
                 </Button>
               </div>

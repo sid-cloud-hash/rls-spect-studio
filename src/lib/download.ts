@@ -7,5 +7,5 @@ export function downloadText(name: string, text: string, mime: string): void {
   document.body.appendChild(anchor);
   anchor.click();
   anchor.remove();
-  window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+  window.setTimeout(() => { URL.revokeObjectURL(url); }, 1000);
 }

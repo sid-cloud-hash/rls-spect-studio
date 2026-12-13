@@ -76,7 +76,8 @@ export const scenarioStatusLabels: Record<EvidenceScenarioStatus, string> = {
 };
 
 export function sha256Hex(input: string | Uint8Array): Promise<string> {
-  const subtle = globalThis.crypto?.subtle;
+  // crypto.subtle is missing outside secure contexts (plain http on a non-localhost host).
+  const subtle = globalThis.crypto.subtle as SubtleCrypto | undefined;
   if (!subtle) {
     return Promise.reject(
       new EvidenceRejectedError('SHA-256 is unavailable in this browser context. Use https or localhost.'),

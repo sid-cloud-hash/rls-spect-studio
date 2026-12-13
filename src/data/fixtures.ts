@@ -3,13 +3,13 @@ import { DEMO_RUN_PROVENANCE, DEMO_FIXTURE_PROVENANCE, PRIVILEGED_OBSERVATION_PR
 import type {
   DemoState,
   Identity,
-  IdentityKind,
   Project,
   Run,
   Scenario,
   Suite,
   TableDefinition,
 } from '../lib/types';
+import { lookupTable } from '../lib/lookup';
 
 export const IDENTITIES: Identity[] = [
   {
@@ -54,13 +54,9 @@ export const IDENTITIES: Identity[] = [
   },
 ];
 
-export const IDENTITY_KINDS: Record<string, IdentityKind> = Object.fromEntries(
-  IDENTITIES.map((identity) => [identity.id, identity.kind]),
-);
+export const IDENTITY_KINDS = lookupTable(IDENTITIES.map((identity) => [identity.id, identity.kind] as const));
 
-export const IDENTITY_BY_ID: Record<string, Identity> = Object.fromEntries(
-  IDENTITIES.map((identity) => [identity.id, identity]),
-);
+export const IDENTITY_BY_ID = lookupTable(IDENTITIES.map((identity) => [identity.id, identity] as const));
 
 const commerceTables: TableDefinition[] = [
   {

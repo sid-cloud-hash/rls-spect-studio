@@ -37,7 +37,7 @@ export function ToastProvider({ children }: { children: ReactNode }) {
       counter.current += 1;
       const id = counter.current;
       setToasts((current) => [...current.slice(-2), { id, message, tone }]);
-      const timer = window.setTimeout(() => dismiss(id), 4600);
+      const timer = window.setTimeout(() => { dismiss(id); }, 4600);
       timers.current.push(timer);
     },
     [dismiss],
@@ -45,7 +45,7 @@ export function ToastProvider({ children }: { children: ReactNode }) {
 
   useEffect(
     () => () => {
-      timers.current.forEach((timer) => window.clearTimeout(timer));
+      timers.current.forEach((timer) => { window.clearTimeout(timer); });
     },
     [],
   );
@@ -67,7 +67,7 @@ export function ToastProvider({ children }: { children: ReactNode }) {
             <button
               className="toast__close"
               type="button"
-              onClick={() => dismiss(toast.id)}
+              onClick={() => { dismiss(toast.id); }}
               aria-label="Dismiss notification"
             >
               ×

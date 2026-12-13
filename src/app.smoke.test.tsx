@@ -47,9 +47,9 @@ describe('route smoke rendering', () => {
 
   for (const [path, expected] of routes) {
     it(`renders ${path}`, () => {
-      const html = renderRoute(path);
-      expect(html.length).toBeGreaterThan(500);
-      expect(html).toContain(expected);
+      const markup = renderRoute(path);
+      expect(markup.length).toBeGreaterThan(500);
+      expect(markup).toContain(expected);
     });
   }
 
@@ -85,11 +85,11 @@ describe('route smoke rendering', () => {
     });
 
     try {
-      const html = renderRoute('/app/matrix?project=proj-commerce&suite=suite-desk');
+      const markup = renderRoute('/app/matrix?project=proj-commerce&suite=suite-desk');
 
-      expect(html).toContain('No checks in this scope yet');
-      expect(html).toContain('Add an expected access check');
-      expect(html.match(/href="\/app\/scenarios\/new\?suite=suite-desk"/g)).toHaveLength(2);
+      expect(markup).toContain('No checks in this scope yet');
+      expect(markup).toContain('Add an expected access check');
+      expect(markup.match(/href="\/app\/scenarios\/new\?suite=suite-desk"/g)).toHaveLength(2);
     } finally {
       load.mockRestore();
     }
@@ -109,10 +109,10 @@ describe('route smoke rendering', () => {
     });
 
     try {
-      const html = renderRoute(`/app/matrix?project=${projectId}`);
-      const links = html.match(/<a\b[^>]*>.*?<\/a>/g) ?? [];
+      const markup = renderRoute(`/app/matrix?project=${projectId}`);
+      const links = markup.match(/<a\b[^>]*>.*?<\/a>/g) ?? [];
 
-      expect(html).toContain('No checks in this scope yet');
+      expect(markup).toContain('No checks in this scope yet');
       expect(links.find((link) => link.includes('Suite detail'))).toContain(
         `href="/app/suites?project=${projectId}"`,
       );
@@ -149,11 +149,11 @@ describe('route smoke rendering', () => {
 
     try {
       for (const id of ['EVD-invalid', 'EVD-missing', '']) {
-        const html = renderRoute(`/app/reports?type=verified&evidence=${id}`);
-        expect(html).toContain('Requested evidence is unavailable');
-        expect(html).not.toContain('Download HTML');
-        expect(html).not.toContain('Print / Save PDF');
-        expect(html).not.toContain('EVD-first');
+        const markup = renderRoute(`/app/reports?type=verified&evidence=${id}`);
+        expect(markup).toContain('Requested evidence is unavailable');
+        expect(markup).not.toContain('Download HTML');
+        expect(markup).not.toContain('Print / Save PDF');
+        expect(markup).not.toContain('EVD-first');
       }
 
       const generic = renderRoute('/app/reports?type=verified');
@@ -171,15 +171,15 @@ describe('route smoke rendering', () => {
   });
 
   it('keeps the demo boundary visible in the exported report view', () => {
-    const html = renderRoute('/app/reports');
-    expect(html).toContain('DEMO');
-    expect(html).toContain('No report is uploaded anywhere');
+    const markup = renderRoute('/app/reports');
+    expect(markup).toContain('DEMO');
+    expect(markup).toContain('No report is uploaded anywhere');
   });
 
   it('keeps verified reporting separate and integrity-scoped by default', () => {
-    const html = renderRoute('/app/reports?type=verified');
-    expect(html).toContain('Verified execution report');
-    expect(html).toContain('hashes prove file integrity only');
-    expect(html).toContain('No reportable execution evidence');
+    const markup = renderRoute('/app/reports?type=verified');
+    expect(markup).toContain('Verified execution report');
+    expect(markup).toContain('hashes prove file integrity only');
+    expect(markup).toContain('No reportable execution evidence');
   });
 });

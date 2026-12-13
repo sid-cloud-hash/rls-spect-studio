@@ -16,6 +16,10 @@ All notable changes to this project are documented in this file. The format is b
 
 ### Changed
 
+- Code quality clean-up from the Codacy review: click handlers that start async work say so explicitly,
+  index lookups that can miss are typed as possibly missing, tests no longer use non-null
+  assertions, and CSS `!important` is kept only for print and reduced-motion overrides. See
+  `docs/quality/CODACY_TRIAGE.md`.
 - Generated pgTAP packs set `standard_conforming_strings` on right after `begin;`, so quoted
   values read exactly as written whatever the server default is.
 - The release workflow builds and tests with a read-only token, and a separate job that runs
@@ -42,6 +46,11 @@ All notable changes to this project are documented in this file. The format is b
   backup.
 - An error on one workspace page now shows on that page only, with the menu still usable,
   instead of replacing the whole app.
+- TAP metadata headers named after JavaScript object members (for example `# constructor:`)
+  are ignored instead of being read as environment fields.
+- Identity ids from saved data or imported files that match object member names (such as
+  `__proto__`) no longer resolve to a built-in object, which could break the matrix search and
+  generated pgTAP SQL.
 
 ## [1.1.0] - 2026-12-13
 

@@ -43,6 +43,11 @@ const COLUMN_CONSTRAINTS = new Set([
 ]);
 const POLICY_CLAUSES = new Set(['AS', 'FOR', 'TO', 'USING', 'WITH']);
 
+/** Reads a token by position. Out-of-range positions return undefined, which the type now says. */
+function tokenAt(tokens: readonly SqlToken[], index: number): SqlToken | undefined {
+  return index >= 0 && index < tokens.length ? tokens[index] : undefined;
+}
+
 function isWord(token: SqlToken | undefined, word: string): boolean {
   return token?.kind === 'word' && token.value.toUpperCase() === word;
 }
@@ -86,13 +91,13 @@ function readQualifiedName(
   index: number,
   defaultSchema = 'public',
 ): QualifiedName | null {
-  const first = tokens[index];
+  const first = tokenAt(tokens, index);
   if (!first || (first.kind !== 'word' && first.kind !== 'identifier')) return null;
   let schema = defaultSchema;
   let nameToken = first;
   let next = index + 1;
   if (isPunct(tokens[next], '.')) {
-    const second = tokens[next + 1];
+    const second = tokenAt(tokens, next + 1);
     if (!second || (second.kind !== 'word' && second.kind !== 'identifier')) return null;
     schema = normalizeName(first);
     nameToken = second;
@@ -216,7 +221,7 @@ function parseColumnDefinition(
   item: SqlToken[],
   source: string,
 ): ParsedColumnDefinition | null {
-  const head = item[0];
+  const head = tokenAt(item, 0);
   if (!head || (head.kind !== 'word' && head.kind !== 'identifier')) return null;
   let typeEnd = 1;
   let innerDepth = 0;
@@ -486,7 +491,7 @@ export function parseMigrationFiles(files: MigrationFileInput[]): ParseMigration
       if (!isWord(tokens[index], 'SECURITY_INVOKER')) continue;
       let valueIndex = index + 1;
       if (isPunct(tokens[valueIndex], '=')) valueIndex += 1;
-      const value = tokens[valueIndex];
+      const value = tokenAt(tokens, valueIndex);
       if (!value || isPunct(value, ',') || isPunct(value, ')')) return true;
       const text = value.value.toLowerCase().replace(/'/g, '');
       return ['true', 'on', '1', 'yes'].includes(text);
@@ -622,7 +627,7 @@ export function parseMigrationFiles(files: MigrationFileInput[]): ParseMigration
     let declaredPrimaryKey: string[] = [];
     let columnWarning = false;
     for (const item of items) {
-      const head = item[0];
+      const head = tokenAt(item, 0);
       if (!head) continue;
       if (head.kind === 'word' && ['CONSTRAINT', 'PRIMARY', 'UNIQUE', 'CHECK', 'FOREIGN', 'EXCLUDE', 'LIKE'].includes(head.value.toUpperCase())) {
         if (head.value.toUpperCase() === 'LIKE') columnWarning = true;
@@ -785,7 +790,7 @@ export function parseMigrationFiles(files: MigrationFileInput[]): ParseMigration
       if (isWord(first, 'ALTER')) {
         let index = 1;
         if (isWord(action[index], 'COLUMN')) index += 1;
-        const columnToken = action[index];
+        const columnToken = tokenAt(action, index);
         const column =
           columnToken && (columnToken.kind === 'word' || columnToken.kind === 'identifier')
             ? table.columns.find((item) => item.name === normalizeName(columnToken))
@@ -839,7 +844,7 @@ export function parseMigrationFiles(files: MigrationFileInput[]): ParseMigration
     if (isWord(tokens[index], 'IF') && isWord(tokens[index + 1], 'NOT') && isWord(tokens[index + 2], 'EXISTS')) {
       index += 3;
     }
-    const nameToken = tokens[index];
+    const nameToken = tokenAt(tokens, index);
     if (!nameToken || (nameToken.kind !== 'word' && nameToken.kind !== 'identifier')) {
       record(statement, 'CREATE POLICY', 'warning', 'Could not read the policy name.');
       return;
@@ -869,7 +874,7 @@ export function parseMigrationFiles(files: MigrationFileInput[]): ParseMigration
     while (index < tokens.length) {
       const token = tokens[index];
       if (isWord(token, 'AS')) {
-        const next = tokens[index + 1];
+        const next = tokenAt(tokens, index + 1);
         if (next?.kind === 'word' && POLICY_MODES.includes(next.value.toUpperCase() as ImportedPolicyMode)) {
           mode = next.value.toUpperCase() as ImportedPolicyMode;
           index += 2;
@@ -880,7 +885,7 @@ export function parseMigrationFiles(files: MigrationFileInput[]): ParseMigration
         continue;
       }
       if (isWord(token, 'FOR')) {
-        const next = tokens[index + 1];
+        const next = tokenAt(tokens, index + 1);
         if (next?.kind === 'word' && POLICY_COMMANDS.includes(next.value.toUpperCase() as ImportedPolicyCommand)) {
           command = next.value.toUpperCase() as ImportedPolicyCommand;
           index += 2;
@@ -989,7 +994,7 @@ export function parseMigrationFiles(files: MigrationFileInput[]): ParseMigration
 
   const parseAlterPolicy = (statement: SqlStatement, tokens: SqlToken[]) => {
     let index = 2;
-    const nameToken = tokens[index];
+    const nameToken = tokenAt(tokens, index);
     if (!nameToken || (nameToken.kind !== 'word' && nameToken.kind !== 'identifier')) {
       record(statement, 'ALTER POLICY', 'warning', 'Could not read the policy name.');
       return;
@@ -1076,7 +1081,7 @@ export function parseMigrationFiles(files: MigrationFileInput[]): ParseMigration
       }
       if (isWord(token, 'RENAME')) {
         if (isWord(tokens[index + 1], 'TO')) {
-          const next = tokens[index + 2];
+          const next = tokenAt(tokens, index + 2);
           if (next && (next.kind === 'word' || next.kind === 'identifier')) {
             renamedTo = normalizeName(next);
             index += 3;
@@ -1141,7 +1146,7 @@ export function parseMigrationFiles(files: MigrationFileInput[]): ParseMigration
       ifExists = true;
       index += 2;
     }
-    const nameToken = tokens[index];
+    const nameToken = tokenAt(tokens, index);
     if (!nameToken || (nameToken.kind !== 'word' && nameToken.kind !== 'identifier')) {
       record(statement, 'DROP POLICY', 'warning', 'Could not read the policy name.');
       return;
@@ -1339,8 +1344,8 @@ export function parseMigrationFiles(files: MigrationFileInput[]): ParseMigration
     searchSchema = 'public';
     for (const statement of fileStatements) {
       const tokens = tokenizeStatement(statement.text, statement.line);
-      const first = tokens[0];
-      const second = tokens[1];
+      const first = tokenAt(tokens, 0);
+      const second = tokenAt(tokens, 1);
       if (!first || first.kind !== 'word') {
         record(statement, 'STATEMENT', 'warning', 'Statement could not be read.');
         continue;
