@@ -98,7 +98,9 @@ export function ClientReportPanel({ inventory, projectName }: { inventory: Impor
             id="client-report-client"
             value={clientName}
             maxLength={80}
-            onChange={(event) => setClientName(event.target.value)}
+            onChange={(event) => {
+              setClientName(event.target.value);
+            }}
           />
         </div>
         <div className="field">
@@ -108,7 +110,9 @@ export function ClientReportPanel({ inventory, projectName }: { inventory: Impor
             value={preparedBy}
             maxLength={60}
             placeholder="Your name"
-            onChange={(event) => setPreparedBy(event.target.value)}
+            onChange={(event) => {
+              setPreparedBy(event.target.value);
+            }}
           />
         </div>
         <Button variant="primary" icon="download" onClick={download}>

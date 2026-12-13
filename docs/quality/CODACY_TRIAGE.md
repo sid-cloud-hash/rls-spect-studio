@@ -18,6 +18,20 @@ shipped app. Summary:
 The other 21 issues are not exposed by the Codacy check output; they belong to the same files
 and rule types. Codacy is not a required check for merging.
 
+## Pull request #15 (same day)
+
+Codacy flagged 16 new issues on the live demo and client report work. The three style ones
+(two void arrow shorthands in `ClientReportPanel.tsx`, one non-null assertion in its test) are
+fixed. The rest are false positives of the kinds above:
+
+- "Hardcoded tokens" in `.github/workflows/pages.yml`: the line is the `id-token: write`
+  permission GitHub requires for Pages deployment. No token is stored.
+- `fs` with non-literal paths in `scripts/generate-sample-report.mts` and the e2e test: paths
+  come from the `SAMPLE_REPORT` constants or from Playwright's download folder.
+- HTML passed to `downloadText` and `expect`: the client report escapes every user-derived value
+  (`clientReport.test.ts` checks this with `<script>` input).
+- Object injection in `ClientReportPanel.tsx`: lookups keyed by the `FindingSeverity` union.
+
 Security review of the code itself relies on the project's own gates: ESLint, strict
 TypeScript, the HTML-escaping tests, the ReDoS rules in `CLAUDE.md`, the dependency audit job
 and the pgTAP negative controls.

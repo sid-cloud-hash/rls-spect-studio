@@ -18,9 +18,10 @@ afterEach(cleanup);
 describe('ClientReportPanel', () => {
   it('lists findings and downloads an escaped report with the entered names', () => {
     const { inventory } = parseMigrationFiles([{ name: '001.sql', size: SQL.length, text: SQL }]);
+    if (!inventory) throw new Error('expected an inventory');
     render(
       <ToastProvider>
-        <ClientReportPanel inventory={inventory!} projectName="Acme" />
+        <ClientReportPanel inventory={inventory} projectName="Acme" />
       </ToastProvider>,
     );
     expect(screen.getByText('Row level security is never enabled on invoices')).toBeTruthy();
