@@ -30,7 +30,7 @@
   },
   "devDependencies": {
     "@axe-core/playwright": "^4.14.1",
-    "@eslint/js": "^9.39.5",
+    "@eslint/js": "^10.0.1",
     "@playwright/test": "1.63.0",
     "@rollup/wasm-node": "^4.68.4",
     "@testing-library/dom": "^10.4.2",
