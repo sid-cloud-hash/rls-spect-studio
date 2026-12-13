@@ -1991,6 +1991,11 @@
   margin-top: auto;
 }
 
+.price-tier__extra {
+  align-self: center;
+  margin-top: 14px;
+}
+
 .pricing-foot {
   display: flex;
   flex-wrap: wrap;

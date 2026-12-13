@@ -1,0 +1,55 @@
+name: Request a reviewed RLS check
+description: Ask for a person to review the row-level security in your Supabase project
+title: "[Review request] "
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for your interest in a reviewed check. **Issues on this repository are public**, so describe your project in general terms only.
+
+        Please don't paste migrations, policies, table names you'd rather keep private, keys, connection strings or customer data here. If the review goes ahead, we'll agree on a private way to share the schema in this issue's replies.
+  - type: textarea
+    id: project
+    attributes:
+      label: What does your project do?
+      description: One or two sentences, for example "a notes app where teams share workspaces".
+    validations:
+      required: true
+  - type: dropdown
+    id: size
+    attributes:
+      label: Roughly how many tables use row-level security?
+      options:
+        - "1 to 10"
+        - "11 to 30"
+        - "31 to 80"
+        - "More than 80"
+        - "Not sure"
+    validations:
+      required: true
+  - type: checkboxes
+    id: scope
+    attributes:
+      label: What would you like included?
+      options:
+        - label: Every finding checked by hand
+        - label: Fix SQL written against your schema
+        - label: pgTAP tests you can run on a local Supabase stack
+        - label: The client report for your stakeholders
+  - type: input
+    id: timeline
+    attributes:
+      label: When do you need it?
+      placeholder: "e.g. before our launch at the end of the month"
+  - type: textarea
+    id: notes
+    attributes:
+      label: Anything else we should know?
+      description: Concerns you already have, roles you use (anon, authenticated, service role), or how you sign users in.
+  - type: checkboxes
+    id: confirm
+    attributes:
+      label: Before you submit
+      options:
+        - label: I haven't included secrets, keys or private schema in this issue.
+          required: true

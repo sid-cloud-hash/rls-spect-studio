@@ -11,6 +11,8 @@ All notable changes to this project are documented in this file. The format is b
 - RLS-008: views in `public` without `security_invoker`, and materialized views, are reported because they skip row level security. The Notely sample now includes one.
 - Write policies that only check `auth.uid() IS NOT NULL` or `auth.role() = 'authenticated'` are reported like `true`, since any signed-in user passes them.
 - Open uploads to `storage.objects` are High; tables with only restrictive policies are reported (RLS-006).
+- A **Request a reviewed RLS check** issue form. The landing page's "Reviewed for you" option
+  links to it, so requests arrive on GitHub without a personal email on the page.
 
 ### Changed
 

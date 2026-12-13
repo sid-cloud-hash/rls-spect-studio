@@ -20,6 +20,10 @@ const navLinks = [
 /** The committed sample report, published next to the app on the live demo. */
 const SAMPLE_REPORT_HREF = `${import.meta.env.BASE_URL}sample-report/notely-client-report.html`;
 
+/** Public GitHub issue form for reviewed checks; keeps the maintainer's email off the page. */
+const REVIEW_REQUEST_HREF =
+  'https://github.com/sid-cloud-hash/rls-spect-studio/issues/new?template=review_request.yml';
+
 const plans = [
   {
     name: 'Self-serve',
@@ -47,8 +51,9 @@ const plans = [
       'pgTAP pack run on a disposable local stack',
       'The client report, ready for your stakeholders',
     ],
-    cta: 'See a sample report',
-    href: SAMPLE_REPORT_HREF,
+    cta: 'Request a review',
+    href: REVIEW_REQUEST_HREF,
+    extra: { label: 'See a sample report', href: SAMPLE_REPORT_HREF },
   },
 ];
 
@@ -579,11 +584,22 @@ export default function Landing() {
                         <Icon name="arrow-right" size={15} />
                       </Link>
                     ) : (
-                      <a className="btn btn--secondary btn--md" href={plan.href}>
+                      <a
+                        className="btn btn--secondary btn--md"
+                        href={plan.href}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                      >
                         {plan.cta}
                         <Icon name="arrow-up-right" size={15} />
                       </a>
                     )}
+                    {plan.extra ? (
+                      <a className="link-arrow price-tier__extra" href={plan.extra.href}>
+                        {plan.extra.label}
+                        <Icon name="arrow-right" size={14} />
+                      </a>
+                    ) : null}
                   </article>
                 </Reveal>
               ))}
