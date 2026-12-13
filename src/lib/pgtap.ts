@@ -205,18 +205,18 @@ function mdCell(value: string): string {
   return oneLine(value).replace(/\\/g, '\\\\').replace(/\|/g, '\\|');
 }
 
-/** Case-insensitive keyword without the `i` flag, so quoted identifiers stay exact. */
-function keyword(word: string): string {
-  return Array.from(word, (char) => `[${char.toLowerCase()}${char.toUpperCase()}]`).join('');
-}
-
-// auth.uid(), "auth"."uid"(), (select auth.uid()) and pg_dump's ( SELECT "auth"."uid"() AS "uid").
-const AUTH_UID = `(?:"auth"|${keyword('auth')})\\s*\\.\\s*(?:"uid"|${keyword('uid')})\\s*\\(\\s*\\)`;
-const AUTH_UID_SIDE = `(?:${AUTH_UID}|\\(\\s*${keyword('select')}\\s+${AUTH_UID}(?:\\s+${keyword('as')}\\s+(?:"uid"|${keyword('uid')}))?\\s*\\))`;
-const COLUMN_SIDE =
-  '(?:(?:"[^"]+"|[A-Za-z_][A-Za-z0-9_$]*)\\s*\\.\\s*)?(?:"([^"]+)"|([A-Za-z_][A-Za-z0-9_$]*))';
-const OWNER_FORWARD_RE = new RegExp(`^${COLUMN_SIDE}\\s*=\\s*${AUTH_UID_SIDE}$`);
-const OWNER_REVERSED_RE = new RegExp(`^${AUTH_UID_SIDE}\\s*=\\s*${COLUMN_SIDE}$`);
+/*
+ * Owner checks: `<column> = <auth uid>` in either order. The column side is an optional
+ * table prefix, then a quoted (group 1) or bare (group 2) column. The auth uid side matches
+ * auth.uid(), "auth"."uid"(), (select auth.uid()) and pg_dump's ( SELECT "auth"."uid"() AS "uid").
+ * Keywords use [aA]-style classes instead of the `i` flag so quoted identifiers stay exact.
+ * Written as literals so no pattern is built at runtime; pgtap.test.ts rebuilds them from
+ * these parts and checks that they still match.
+ */
+export const OWNER_FORWARD_RE =
+  /^(?:(?:"[^"]+"|[A-Za-z_][A-Za-z0-9_$]*)\s*\.\s*)?(?:"([^"]+)"|([A-Za-z_][A-Za-z0-9_$]*))\s*=\s*(?:(?:"auth"|[aA][uU][tT][hH])\s*\.\s*(?:"uid"|[uU][iI][dD])\s*\(\s*\)|\(\s*[sS][eE][lL][eE][cC][tT]\s+(?:"auth"|[aA][uU][tT][hH])\s*\.\s*(?:"uid"|[uU][iI][dD])\s*\(\s*\)(?:\s+[aA][sS]\s+(?:"uid"|[uU][iI][dD]))?\s*\))$/;
+export const OWNER_REVERSED_RE =
+  /^(?:(?:"auth"|[aA][uU][tT][hH])\s*\.\s*(?:"uid"|[uU][iI][dD])\s*\(\s*\)|\(\s*[sS][eE][lL][eE][cC][tT]\s+(?:"auth"|[aA][uU][tT][hH])\s*\.\s*(?:"uid"|[uU][iI][dD])\s*\(\s*\)(?:\s+[aA][sS]\s+(?:"uid"|[uU][iI][dD]))?\s*\))\s*=\s*(?:(?:"[^"]+"|[A-Za-z_][A-Za-z0-9_$]*)\s*\.\s*)?(?:"([^"]+)"|([A-Za-z_][A-Za-z0-9_$]*))$/;
 
 function ownerColumnFromExpression(expression: string | null): string | null {
   if (!expression) return null;

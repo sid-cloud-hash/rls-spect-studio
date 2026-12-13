@@ -54,6 +54,24 @@ function qualifiedTable(table: string): string {
   return '<schema>.<table>';
 }
 
+/** Placeholder the reviewer must replace before running; invalid SQL if pasted as is. */
+const POLICY_NAME = '<policy_name>';
+
+/** The policy body for one operation, owner-scoped with a placeholder column. */
+function ownerPolicyClause(operation: Operation): string {
+  const ownerCheck = '<owner_column> = (select auth.uid())';
+  switch (operation) {
+    case 'INSERT':
+      return `  for insert to authenticated\n  with check (${ownerCheck});`;
+    case 'UPDATE':
+      return `  for update to authenticated\n  using (${ownerCheck})\n  with check (${ownerCheck});`;
+    case 'DELETE':
+      return `  for delete to authenticated\n  using (${ownerCheck});`;
+    default:
+      return `  for select to authenticated\n  using (${ownerCheck});`;
+  }
+}
+
 function operationSql(table: string, operation: Operation, expected: 'allow' | 'deny'): string {
   const target = qualifiedTable(table);
   const header = [
@@ -65,29 +83,17 @@ function operationSql(table: string, operation: Operation, expected: 'allow' | '
       ...header,
       `alter table ${target} enable row level security;`,
       `-- Tighten the policy that currently allows this ${operation.toLowerCase()}:`,
-      `drop policy if exists <policy_name> on ${target};`,
-      `create policy <policy_name> on ${target}`,
-      operation === 'INSERT'
-        ? `  for insert to authenticated\n  with check (<owner_column> = (select auth.uid()));`
-        : operation === 'UPDATE'
-          ? `  for update to authenticated\n  using (<owner_column> = (select auth.uid()))\n  with check (<owner_column> = (select auth.uid()));`
-          : operation === 'DELETE'
-            ? `  for delete to authenticated\n  using (<owner_column> = (select auth.uid()));`
-            : `  for select to authenticated\n  using (<owner_column> = (select auth.uid()));`,
+      `drop policy if exists ${POLICY_NAME} on ${target};`,
+      `create policy ${POLICY_NAME} on ${target}`,
+      ownerPolicyClause(operation),
     ].join('\n');
   }
   return [
     ...header,
     `alter table ${target} enable row level security;`,
     `-- Add or widen the policy for this ${operation.toLowerCase()}:`,
-    `create policy <policy_name> on ${target}`,
-    operation === 'INSERT'
-      ? `  for insert to authenticated\n  with check (<owner_column> = (select auth.uid()));`
-      : operation === 'UPDATE'
-        ? `  for update to authenticated\n  using (<owner_column> = (select auth.uid()))\n  with check (<owner_column> = (select auth.uid()));`
-        : operation === 'DELETE'
-          ? `  for delete to authenticated\n  using (<owner_column> = (select auth.uid()));`
-          : `  for select to authenticated\n  using (<owner_column> = (select auth.uid()));`,
+    `create policy ${POLICY_NAME} on ${target}`,
+    ownerPolicyClause(operation),
   ].join('\n');
 }
 

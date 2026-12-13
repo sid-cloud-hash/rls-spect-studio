@@ -1,7 +1,13 @@
 import { describe, expect, it } from 'vitest';
 import { IDENTITIES } from '../data/fixtures';
 import { DEMO_SIMULATION_PROVENANCE } from './engine';
-import { generateTestPack, IDENTITY_UUIDS, OTHER_USER_UUID } from './pgtap';
+import {
+  generateTestPack,
+  IDENTITY_UUIDS,
+  OTHER_USER_UUID,
+  OWNER_FORWARD_RE,
+  OWNER_REVERSED_RE,
+} from './pgtap';
 import { parseMigrationFiles } from './sqlImport';
 import type { Operation, Project, Scenario, Suite } from './types';
 import { expectDefined } from '../test/expectDefined';
@@ -1003,5 +1009,29 @@ describe('pgTAP generator: no vacuous deny', () => {
       expect(text.startsWith(`Scenario ${item.scenarioId}: `)).toBe(true);
       expect(/den(?:y|ied)/i.test(text)).toBe(item.expected === 'deny');
     }
+  });
+});
+
+describe('pgTAP generator: owner-check patterns', () => {
+  /** Case-insensitive keyword without the `i` flag, so quoted identifiers stay exact. */
+  function keyword(word: string): string {
+    return Array.from(word, (char) => `[${char.toLowerCase()}${char.toUpperCase()}]`).join('');
+  }
+  const authUid = `(?:"auth"|${keyword('auth')})\\s*\\.\\s*(?:"uid"|${keyword('uid')})\\s*\\(\\s*\\)`;
+  const authUidSide = `(?:${authUid}|\\(\\s*${keyword('select')}\\s+${authUid}(?:\\s+${keyword('as')}\\s+(?:"uid"|${keyword('uid')}))?\\s*\\))`;
+  const columnSide =
+    '(?:(?:"[^"]+"|[A-Za-z_][A-Za-z0-9_$]*)\\s*\\.\\s*)?(?:"([^"]+)"|([A-Za-z_][A-Za-z0-9_$]*))';
+
+  it('keeps the literal patterns in step with their readable parts', () => {
+    expect(OWNER_FORWARD_RE.source).toBe(`^${columnSide}\\s*=\\s*${authUidSide}$`);
+    expect(OWNER_REVERSED_RE.source).toBe(`^${authUidSide}\\s*=\\s*${columnSide}$`);
+  });
+
+  it('matches owner checks in both orders and in pg_dump form', () => {
+    expect(OWNER_FORWARD_RE.exec('owner_id = auth.uid()')?.[2]).toBe('owner_id');
+    expect(OWNER_FORWARD_RE.exec('t."Owner" = (select auth.uid())')?.[1]).toBe('Owner');
+    expect(OWNER_REVERSED_RE.exec('( SELECT "auth"."uid"() AS "uid") = user_id')?.[2]).toBe('user_id');
+    expect(OWNER_FORWARD_RE.exec('owner_id = AUTH.UID()')?.[2]).toBe('owner_id');
+    expect(OWNER_FORWARD_RE.test('owner_id = "AUTH"."uid"()')).toBe(false);
   });
 });
