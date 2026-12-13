@@ -16,6 +16,7 @@ export function MissingRecord({
       <div className="panel missing-record">
         <EmptyState
           icon="search"
+          titleAs="h1"
           title={`That demo ${kind} isn’t here`}
           description="The link may point at local demo data that was reset in this browser. Nothing was deleted from a database — this workspace only stores fictional fixtures."
           action={

@@ -39,7 +39,7 @@ export function Brand({ to = '/', compact = false }: BrandProps) {
     <>
       <BrandMark />
       <span className="brand__word">
-        RLSpect
+        RLSpect{' '}
         <span className="brand__studio">Studio</span>
       </span>
     </>

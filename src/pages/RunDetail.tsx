@@ -303,7 +303,7 @@ export function RunDetail() {
                 }
               />
             ) : (
-              <div className="table-scroll">
+              <div className="table-scroll" role="region" aria-label="Scrollable table" tabIndex={0}>
                 <table className="data results-table">
                   <caption className="sr-only">
                     Simulated demo results for {run.id}. Observed values are fictional.

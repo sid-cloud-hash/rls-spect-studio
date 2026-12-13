@@ -182,7 +182,7 @@ export function Runs() {
               unconfirmed; not-tested and privileged checks are excluded.
             </p>
           </div>
-          <div className="table-scroll">
+          <div className="table-scroll" role="region" aria-label="Scrollable table" tabIndex={0}>
             <table className="data runs-table">
               <caption className="sr-only">
                 Local demo runs. Every observation is simulated and labelled DEMO.

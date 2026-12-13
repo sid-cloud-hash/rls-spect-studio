@@ -3,14 +3,82 @@ import {
   applyRunCompletion,
   buildScenario,
   completeRun,
+  loadPersistedState,
   normalizeState,
   observationProvenanceFor,
+  STORAGE_KEY,
 } from './demoState';
+import { parseMigrationFiles } from './sqlImport';
 import { prepareDemoRun } from './engine';
+import { parseTap } from './evidence/tap';
 import { createInitialState } from '../data/fixtures';
-import type { DemoState, Run, Scenario } from './types';
+import type { DemoState, ExecutionEvidence, Run, Scenario } from './types';
 
 const createdAt = '2026-11-16T12:00:00.000Z';
+
+const PACK_HASH = 'b'.repeat(64);
+const VALID_RAW_TAP = [
+  'TAP version 13',
+  '# target: local disposable stack',
+  `# test-pack-sha256: ${PACK_HASH}`,
+  '1..1',
+  'ok 1 - Scenario scenario-a: x',
+].join('\n');
+
+function passedEvidence(overrides: Partial<ExecutionEvidence> = {}): ExecutionEvidence {
+  const assertions = parseTap(VALID_RAW_TAP).assertions.map((assertion) => ({
+    ...assertion,
+    scenarioId: 'scenario-a',
+    match: 'matched' as const,
+  }));
+  return {
+    id: 'EVD-valid',
+    createdAt,
+    sourceFileName: 'run.tap',
+    format: 'tap',
+    artifactSha256: 'a'.repeat(64),
+    artifactBytes: 10,
+    testPackSha256: PACK_HASH,
+    declaredPackSha256: PACK_HASH,
+    packIdentity: {
+      projectId: 'proj-commerce',
+      projectName: 'Imported',
+      suiteId: 'suite-imported',
+      suiteName: 'Imported suite',
+      sqlFileName: 'x.sql',
+    },
+    environment: {
+      supabaseCliVersion: null,
+      postgresVersion: null,
+      pgtapVersion: null,
+      targetClass: 'self-declared-local',
+    },
+    executedAt: null,
+    plan: 1,
+    assertions,
+    records: [
+      {
+        scenarioId: 'scenario-a',
+        table: 'orders',
+        operation: 'SELECT',
+        identityId: 'user-a',
+        expected: 'deny',
+        assertionNumber: 1,
+        assertionResult: 'pass',
+        match: 'matched',
+        status: 'passed',
+      },
+    ],
+    totals: { total: 1, passed: 1, failed: 0, skipped: 0, unknown: 0, missing: 0 },
+    status: 'passed',
+    warnings: [],
+    errors: [],
+    rawExcerpt: VALID_RAW_TAP,
+    rawTap: VALID_RAW_TAP,
+    rawComplete: true,
+    ...overrides,
+  };
+}
 
 function scenario(overrides: Partial<Scenario> = {}): Scenario {
   return {
@@ -35,6 +103,96 @@ function scenario(overrides: Partial<Scenario> = {}): Scenario {
 
 function stateWith(overrides: Partial<DemoState> = {}): DemoState {
   return { ...createInitialState(), ...overrides };
+}
+
+const importedSuite = {
+  id: 'suite-imported',
+  projectId: 'proj-commerce',
+  name: 'Imported suite',
+  description: '',
+  createdAt,
+};
+
+function importedScenario(overrides: Partial<Scenario> = {}): Scenario {
+  return scenario({
+    id: 'scenario-a',
+    suiteId: 'suite-imported',
+    table: 'orders',
+    operation: 'SELECT',
+    identityId: 'user-a',
+    expected: 'deny',
+    ...overrides,
+  });
+}
+
+function stateWithEvidence(
+  records: ExecutionEvidence[],
+  scenarios: Scenario[] = [importedScenario()],
+) {
+  const base = createInitialState();
+  return {
+    ...base,
+    schemaVersion: 3,
+    suites: [...base.suites, importedSuite],
+    scenarios: [...base.scenarios, ...scenarios],
+    evidence: records,
+  };
+}
+
+function twoScenarios(): Scenario[] {
+  return [
+    importedScenario(),
+    importedScenario({
+      id: 'scenario-b',
+      operation: 'UPDATE',
+      identityId: 'user-b',
+      expected: 'allow',
+    }),
+  ];
+}
+
+const TWO_SCENARIO_RAW_TAP = [
+  'TAP version 13',
+  '# target: local disposable stack',
+  `# test-pack-sha256: ${PACK_HASH}`,
+  '1..2',
+  'ok 1 - Scenario scenario-a: x',
+  'ok 2 - Scenario scenario-b: y',
+].join('\n');
+
+function twoScenarioEvidence(): ExecutionEvidence {
+  const [first, second] = parseTap(TWO_SCENARIO_RAW_TAP).assertions;
+  const record = (
+    scenarioId: string,
+    assertionNumber: number,
+    overrides: Partial<ExecutionEvidence['records'][number]> = {},
+  ) => ({
+    scenarioId,
+    table: 'orders',
+    operation: 'SELECT' as const,
+    identityId: 'user-a',
+    expected: 'deny' as const,
+    assertionNumber,
+    assertionResult: 'pass' as const,
+    match: 'matched' as const,
+    status: 'passed' as const,
+    ...overrides,
+  });
+  return {
+    ...passedEvidence(),
+    plan: 2,
+    assertions: [
+      { ...first, scenarioId: 'scenario-a', match: 'matched' },
+      { ...second, scenarioId: 'scenario-b', match: 'matched' },
+    ],
+    records: [
+      record('scenario-a', 1),
+      record('scenario-b', 2, { operation: 'UPDATE', identityId: 'user-b', expected: 'allow' }),
+    ],
+    totals: { total: 2, passed: 2, failed: 0, skipped: 0, unknown: 0, missing: 0 },
+    rawExcerpt: TWO_SCENARIO_RAW_TAP,
+    rawTap: TWO_SCENARIO_RAW_TAP,
+  };
 }
 
 describe('scenario creation', () => {
@@ -238,7 +396,246 @@ describe('persisted state validation and migration', () => {
       environment: { targetClass: 'self-declared-local' },
     };
     const kept = normalizeState({ ...createInitialState(), schemaVersion: 3, evidence: [bound] });
-    expect(kept?.evidence?.[0].status).toBe('passed');
+    expect(kept?.evidence?.[0].status).toBe('incomplete');
+    expect(
+      kept?.evidence?.[0].warnings.some((warning) => /raw TAP/i.test(warning)),
+    ).toBe(true);
+  });
+
+  it('keeps a stored pass only when complete raw TAP agrees with its derived fields', () => {
+    const record = passedEvidence();
+    const normalized = normalizeState(stateWithEvidence([record]));
+    expect(normalized?.evidence?.[0].status).toBe('passed');
+  });
+
+  it('keeps a valid two-assertion, two-scenario stored pass', () => {
+    const normalized = normalizeState(
+      stateWithEvidence([twoScenarioEvidence()], twoScenarios()),
+    );
+    expect(normalized?.evidence?.[0].status).toBe('passed');
+  });
+
+  it('downgrades a stored pass whose raw TAP has only a pg_prove test count', () => {
+    const rawTap = [
+      'TAP version 13',
+      '# target: local disposable stack',
+      `# test-pack-sha256: ${PACK_HASH}`,
+      'ok 1 - Scenario scenario-a: x',
+      'Files=1, Tests=1',
+      'Result: PASS',
+      'All tests successful.',
+    ].join('\n');
+    const parsed = parseTap(rawTap);
+    const record = passedEvidence({
+      plan: 1,
+      rawTap,
+      rawExcerpt: rawTap,
+      assertions: parsed.assertions.map((assertion) => ({
+        ...assertion,
+        scenarioId: 'scenario-a',
+        match: 'matched' as const,
+      })),
+    });
+
+    const normalized = normalizeState(stateWithEvidence([record]));
+    expect(normalized?.evidence?.[0].status).toBe('incomplete');
+    expect(
+      normalized?.evidence?.[0].warnings.some((warning) => /TAP plan|complete run/i.test(warning)),
+    ).toBe(true);
+  });
+
+  it('downgrades a stored pass whose TAP plan exceeds the captured assertions', () => {
+    const base = twoScenarioEvidence();
+    const alteredRaw = TWO_SCENARIO_RAW_TAP.replace('1..2', '1..3');
+    const altered = {
+      ...base,
+      plan: 3,
+      rawTap: alteredRaw,
+      rawExcerpt: alteredRaw,
+      totals: { total: 3, passed: 2, failed: 0, skipped: 0, unknown: 0, missing: 0 },
+    };
+
+    const normalized = normalizeState(stateWithEvidence([altered], twoScenarios()));
+    expect(normalized?.evidence?.[0].status).toBe('incomplete');
+    expect(
+      normalized?.evidence?.[0].warnings.some((warning) =>
+        /assertions? but the TAP plan|complete run/i.test(warning),
+      ),
+    ).toBe(true);
+  });
+
+  it('downgrades a stored pass whose assertion count exceeds the TAP plan', () => {
+    const base = twoScenarioEvidence();
+    const alteredRaw = TWO_SCENARIO_RAW_TAP.replace('1..2', '1..1');
+    const altered = {
+      ...base,
+      plan: 1,
+      rawTap: alteredRaw,
+      rawExcerpt: alteredRaw,
+      totals: { total: 1, passed: 2, failed: 0, skipped: 0, unknown: 0, missing: 0 },
+    };
+
+    const normalized = normalizeState(stateWithEvidence([altered], twoScenarios()));
+    expect(normalized?.evidence?.[0].status).toBe('incomplete');
+  });
+
+  it('downgrades a stored pass whose TAP plan is not positive', () => {
+    const base = passedEvidence();
+    const alteredRaw = VALID_RAW_TAP.replace('1..1', '1..0').replace(
+      'ok 1 - Scenario scenario-a: x',
+      '',
+    );
+    const altered = {
+      ...base,
+      plan: 0,
+      assertions: [],
+      rawTap: alteredRaw,
+      rawExcerpt: alteredRaw,
+      totals: { total: 0, passed: 0, failed: 0, skipped: 0, unknown: 0, missing: 1 },
+    };
+
+    const normalized = normalizeState(stateWithEvidence([altered]));
+    expect(normalized?.evidence?.[0].status).toBe('incomplete');
+    expect(
+      normalized?.evidence?.[0].warnings.some((warning) => /positive integer/i.test(warning)),
+    ).toBe(true);
+  });
+
+  it('downgrades a stored pass whose recorded project does not match the suite', () => {
+    const base = twoScenarioEvidence();
+    const moved = base.packIdentity
+      ? { ...base, packIdentity: { ...base.packIdentity, projectId: 'proj-other' } }
+      : base;
+
+    const normalized = normalizeState(stateWithEvidence([moved], twoScenarios()));
+    expect(normalized?.evidence?.[0].status).toBe('incomplete');
+    expect(
+      normalized?.evidence?.[0].warnings.some((warning) => /suite and project/i.test(warning)),
+    ).toBe(true);
+  });
+
+  it('downgrades a stored pass whose suite no longer exists', () => {
+    const base = createInitialState();
+    const normalized = normalizeState({
+      ...base,
+      schemaVersion: 3,
+      evidence: [twoScenarioEvidence()],
+    });
+    expect(normalized?.evidence?.[0].status).toBe('incomplete');
+  });
+
+  it('downgrades a stored pass when a scenario belongs to another project', () => {
+    const two = [
+      importedScenario(),
+      importedScenario({
+        id: 'scenario-b',
+        projectId: 'proj-other',
+        operation: 'UPDATE',
+        identityId: 'user-b',
+        expected: 'allow',
+      }),
+    ];
+
+    const normalized = normalizeState(stateWithEvidence([twoScenarioEvidence()], two));
+    expect(normalized?.evidence?.[0].status).toBe('incomplete');
+  });
+
+  it('downgrades a stored pass whose derived fields disagree with the raw TAP', () => {
+    const tampered = passedEvidence();
+    tampered.assertions[0].description = 'Scenario scenario-a: forged wording';
+
+    const normalized = normalizeState(stateWithEvidence([tampered]));
+    expect(normalized?.evidence?.[0].status).toBe('incomplete');
+    expect(
+      normalized?.evidence?.[0].warnings.some((warning) => /raw TAP/i.test(warning)),
+    ).toBe(true);
+  });
+
+  it('downgrades a stored pass whose raw TAP is truncated or missing', () => {
+    const truncated = passedEvidence({ rawComplete: false });
+    const missing = passedEvidence({ rawTap: null });
+
+    const normalized = normalizeState(
+      stateWithEvidence([truncated, { ...missing, id: 'EVD-missing' }]),
+    );
+    expect(normalized?.evidence?.map((item) => item.status)).toEqual([
+      'incomplete',
+      'incomplete',
+    ]);
+  });
+
+  it('never upgrades an incomplete stored record with valid raw TAP', () => {
+    const incomplete = passedEvidence({ status: 'incomplete' });
+    const normalized = normalizeState(stateWithEvidence([incomplete]));
+    expect(normalized?.evidence?.[0].status).toBe('incomplete');
+  });
+
+  it('downgrades a stored pass whose scenario record was removed', () => {
+    const removed = passedEvidence({ records: [] });
+    const normalized = normalizeState(stateWithEvidence([removed]));
+    expect(normalized?.evidence?.[0].status).toBe('incomplete');
+    expect(
+      normalized?.evidence?.[0].warnings.some((warning) => /scenario records|mismatch/i.test(warning)),
+    ).toBe(true);
+  });
+
+  it('downgrades a stored pass whose scenario record was duplicated', () => {
+    const base = passedEvidence();
+    const duplicated = { ...base, records: [base.records[0], base.records[0]] };
+    const normalized = normalizeState(stateWithEvidence([duplicated]));
+    expect(normalized?.evidence?.[0].status).toBe('incomplete');
+  });
+
+  it('downgrades a stored pass whose record references an unknown scenario', () => {
+    const base = passedEvidence();
+    const forged = {
+      ...base,
+      assertions: base.assertions.map((assertion) => ({
+        ...assertion,
+        scenarioId: 'scenario-z',
+      })),
+      records: base.records.map((record) => ({ ...record, scenarioId: 'scenario-z' })),
+    };
+    const normalized = normalizeState(stateWithEvidence([forged]));
+    expect(normalized?.evidence?.[0].status).toBe('incomplete');
+  });
+
+  it('downgrades a stored pass whose match classification was rewritten', () => {
+    const base = passedEvidence();
+    const forged = {
+      ...base,
+      assertions: base.assertions.map((assertion) => ({ ...assertion, match: 'ambiguous' as const })),
+      records: base.records.map((record) => ({ ...record, match: 'ambiguous' as const })),
+    };
+    const normalized = normalizeState(stateWithEvidence([forged]));
+    expect(normalized?.evidence?.[0].status).toBe('incomplete');
+  });
+
+  it('downgrades a stored pass whose scenario records were reordered', () => {
+    const base = twoScenarioEvidence();
+    const reordered = { ...base, records: [base.records[1], base.records[0]] };
+    const normalized = normalizeState(
+      stateWithEvidence([reordered], [
+        importedScenario(),
+        importedScenario({
+          id: 'scenario-b',
+          table: 'orders',
+          operation: 'UPDATE',
+          identityId: 'user-b',
+          expected: 'allow',
+        }),
+      ]),
+    );
+    expect(normalized?.evidence?.[0].status).toBe('incomplete');
+  });
+
+  it('recomputes totals from raw TAP instead of trusting stored totals', () => {
+    const tampered = passedEvidence({
+      totals: { total: 99, passed: 1, failed: 0, skipped: 0, unknown: 0, missing: 0 },
+    });
+    const normalized = normalizeState(stateWithEvidence([tampered]));
+    expect(normalized?.evidence?.[0].status).toBe('incomplete');
+    expect(normalized?.evidence?.[0].totals.total).toBe(1);
   });
 
   it('preserves user-created projects and scenarios', () => {
@@ -336,5 +733,100 @@ describe('persisted state validation and migration', () => {
     const run = normalized?.runs.find((item) => item.id === legacyRun.id);
     expect(run?.results[0].provenance.simulated).toBe(true);
     expect(run?.results[0].outcome).toBe(base.runs[0].results[0].outcome);
+  });
+});
+
+describe('project and inventory validation', () => {
+  const base = createInitialState();
+  const withProject = (project: Record<string, unknown>) =>
+    normalizeState({ ...base, projects: [{ ...base.projects[0], ...project }, ...base.projects.slice(1)] });
+
+  it('keeps valid fixtures unchanged', () => {
+    expect(normalizeState(base)?.projects).toEqual(base.projects);
+  });
+
+  it('repairs a table with missing fields instead of passing it through', () => {
+    const project = withProject({ tables: [{ name: 'orders' }, { columns: [] }, 'x'] })?.projects[0];
+    expect(project?.tables).toEqual([
+      { name: 'orders', columns: [], policyCount: 0, rlsEnabled: false },
+    ]);
+  });
+
+  it('keeps the project but empties tables that are not a list', () => {
+    const project = withProject({ tables: 'nope' })?.projects[0];
+    expect(project?.id).toBe(base.projects[0].id);
+    expect(project?.tables).toEqual([]);
+  });
+
+  it('keeps a valid imported inventory and drops malformed ones or tables', () => {
+    const { inventory } = parseMigrationFiles([
+      {
+        name: '001.sql',
+        size: 0,
+        text: 'create table public.notes (id uuid primary key, owner_id uuid not null);\nalter table public.notes enable row level security;\ncreate policy "own" on public.notes for select using (owner_id = auth.uid());',
+      },
+    ]);
+    expect(inventory).not.toBeNull();
+    const kept = withProject({ template: 'imported', importedInventory: inventory })?.projects[0];
+    expect(kept?.importedInventory).toEqual(inventory);
+
+    const badTable = { ...inventory!.tables[0], policies: [{ name: 'half a policy' }] };
+    const filtered = withProject({
+      importedInventory: { ...inventory, tables: [badTable, inventory!.tables[0]] },
+    })?.projects[0];
+    expect(filtered?.importedInventory?.tables).toEqual([inventory!.tables[0]]);
+
+    const dropped = withProject({ importedInventory: { version: 2, tables: 'nope' } })?.projects[0];
+    expect(dropped?.importedInventory).toBeUndefined();
+  });
+});
+
+describe('loading persisted state', () => {
+  function memoryStorage(initial: Record<string, string>) {
+    const data = new Map(Object.entries(initial));
+    return {
+      data,
+      getItem: (key: string) => data.get(key) ?? null,
+      setItem: (key: string, value: string) => {
+        data.set(key, value);
+      },
+    };
+  }
+
+  it('loads valid saved state without a backup', () => {
+    const storage = memoryStorage({ [STORAGE_KEY]: JSON.stringify(createInitialState()) });
+    const result = loadPersistedState(storage, 1);
+    expect(result.recovery).toBeNull();
+    expect(storage.data.size).toBe(1);
+  });
+
+  it('starts fresh without a backup when nothing is saved', () => {
+    const result = loadPersistedState(memoryStorage({}), 1);
+    expect(result.recovery).toBeNull();
+    expect(result.state.projects.length).toBeGreaterThan(0);
+  });
+
+  for (const raw of ['{not json', '{"schemaVersion":99}', JSON.stringify({ ...createInitialState(), schemaVersion: 4 })]) {
+    it(`backs up unreadable data before falling back: ${raw.slice(0, 20)}`, () => {
+      const storage = memoryStorage({ [STORAGE_KEY]: raw });
+      const result = loadPersistedState(storage, 1234);
+      expect(result.recovery).toEqual({ backupKey: `${STORAGE_KEY}:backup-1234` });
+      expect(storage.data.get(`${STORAGE_KEY}:backup-1234`)).toBe(raw);
+      expect(storage.data.get(STORAGE_KEY)).toBe(raw);
+      expect(result.state.projects.length).toBeGreaterThan(0);
+    });
+  }
+
+  it('reports a failed backup so the caller can avoid overwriting', () => {
+    const result = loadPersistedState(
+      {
+        getItem: () => '{not json',
+        setItem: () => {
+          throw new Error('QuotaExceededError');
+        },
+      },
+      1,
+    );
+    expect(result.recovery).toEqual({ backupKey: null });
   });
 });

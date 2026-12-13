@@ -904,12 +904,12 @@
   border-top: 1px solid var(--line);
 }
 
-.workflow-steps > .reveal {
+.workflow-steps > li {
   display: flex;
   border-right: 1px solid var(--line);
 }
 
-.workflow-steps > .reveal:last-child {
+.workflow-steps > li:last-child {
   border-right: 0;
 }
 
@@ -1010,6 +1010,12 @@
 .cast-row--privileged em {
   color: var(--privileged);
   opacity: 0.7;
+}
+
+/* Paper backgrounds are lighter, so the softened labels need more opacity to stay legible. */
+[data-theme='paper'] .cast-row--privileged em,
+[data-theme='paper'] .workflow-step__index {
+  opacity: 0.85;
 }
 
 .scenario-card__head,
@@ -2226,7 +2232,7 @@
     border-top: 0;
   }
 
-  .workflow-steps > .reveal {
+  .workflow-steps > li {
     border-right: 0;
     border-top: 1px solid var(--line);
   }

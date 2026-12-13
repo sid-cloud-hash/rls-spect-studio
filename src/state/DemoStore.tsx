@@ -15,9 +15,11 @@ import {
 } from '../data/fixtures';
 import { prepareDemoRun } from '../lib/engine';
 import {
+  STORAGE_KEY,
   applyRunCompletion,
   buildScenario,
   loadPersistedState,
+  normalizeState,
 } from '../lib/demoState';
 import type {
   DemoState,
@@ -30,8 +32,12 @@ import type {
   Settings,
   Suite,
 } from '../lib/types';
-
-const STORAGE_KEY = 'rls-spect-studio:v1';
+import { useToast } from './ToastProvider';
+import {
+  clearDemoStorage,
+  saveDemoStorage,
+  type DemoStorageStatus,
+} from './demoStorage';
 
 interface CreateProjectInput {
   name: string;
@@ -61,7 +67,10 @@ interface DemoContextValue {
   state: DemoState;
   activeProject: Project | undefined;
   setActiveProject: (projectId: string) => void;
-  updateSettings: (patch: Partial<Settings>) => void;
+  updateSettings: (patch: Partial<Omit<Settings, 'persistence'>>) => void;
+  setPersistence: (enabled: boolean) => void;
+  storageStatus: DemoStorageStatus;
+  retryStorageClear: () => void;
   createProject: (input: CreateProjectInput) => { project: Project; suite: Suite };
   createImportedProject: (
     inventory: ImportedInventory,
@@ -89,9 +98,75 @@ function createId(prefix: string, seed: string): string {
 }
 
 export function DemoProvider({ children }: { children: ReactNode }) {
-  const [state, setState] = useState<DemoState>(loadPersistedState);
+  const { pushToast } = useToast();
+  const [boot] = useState(() => loadPersistedState());
+  const [state, setState] = useState<DemoState>(boot.state);
+  const stateRef = useRef(state);
+  stateRef.current = state;
+  // Outcome of the last write, shown in Settings > Demo storage. It only counts for the state
+  // it saved, so any newer change reads as "saving" until its own write finishes.
+  const [lastWrite, setLastWrite] = useState<{
+    state: DemoState;
+    status: 'saved' | 'save-failed';
+  } | null>(null);
+  const [clearStatus, setClearStatus] = useState<'cleared' | 'clear-failed' | 'clearing'>(
+    'clearing',
+  );
   const runTimers = useRef<number[]>([]);
   const nextRunRef = useRef(state.nextRunNumber);
+  // Unreadable saved data that could not be backed up must never be overwritten.
+  const writesBlocked = useRef(boot.recovery?.backupKey === null);
+  const recoveryNotified = useRef(false);
+  const storageErrorShown = useRef(false);
+  const fromOtherTab = useRef<DemoState | null>(null);
+
+  useEffect(() => {
+    if (!boot.recovery || recoveryNotified.current) return;
+    recoveryNotified.current = true;
+    pushToast(
+      boot.recovery.backupKey
+        ? `Saved workbench data could not be read by this version, so demo fixtures were loaded. The original was kept in local storage under “${boot.recovery.backupKey}”.`
+        : 'Saved workbench data could not be read or backed up. Demo fixtures were loaded and nothing will be saved, so the original stays untouched. Resetting the demo in Settings discards it and starts saving again.',
+      'error',
+    );
+  }, [boot, pushToast]);
+
+  useEffect(() => {
+    const onStorage = (event: StorageEvent) => {
+      // A null value is a reset in another tab; its follow-up write carries the fresh state.
+      if (event.key !== STORAGE_KEY || event.newValue === null) return;
+      const raw = event.newValue;
+      let next: DemoState | null = null;
+      try {
+        next = normalizeState(JSON.parse(raw));
+      } catch {
+        /* unparseable — handled below */
+      }
+      if (next) {
+        // The key now holds readable data, so this tab may save over it again.
+        writesBlocked.current = false;
+        fromOtherTab.current = next;
+        setState(next);
+        return;
+      }
+      if (writesBlocked.current) return;
+      // Another tab (e.g. a newer version) wrote data this version cannot read: keep a copy
+      // and stop saving, so this tab's next save or page-hide flush cannot overwrite it.
+      writesBlocked.current = true;
+      const { recovery } = loadPersistedState({
+        getItem: () => raw,
+        setItem: (key, value) => window.localStorage.setItem(key, value),
+      });
+      pushToast(
+        recovery?.backupKey
+          ? `Another tab saved workbench data this version cannot read. A copy was kept in local storage under “${recovery.backupKey}”, and this tab has stopped saving so it does not overwrite it.`
+          : 'Another tab saved workbench data this version cannot read or back up. This tab has stopped saving so the data stays untouched. Resetting the demo in Settings discards it and starts saving again.',
+        'error',
+      );
+    };
+    window.addEventListener('storage', onStorage);
+    return () => window.removeEventListener('storage', onStorage);
+  }, [pushToast]);
 
   useEffect(() => {
     nextRunRef.current = Math.max(nextRunRef.current, state.nextRunNumber);
@@ -122,26 +197,76 @@ export function DemoProvider({ children }: { children: ReactNode }) {
     return () => media.removeEventListener('change', apply);
   }, [state.settings.theme, state.settings.motion, state.settings.density]);
 
-  useEffect(() => {
-    if (!state.settings.persistence) {
-      try {
-        window.localStorage.removeItem(STORAGE_KEY);
-      } catch {
-        /* storage can be unavailable in hardened browsers */
-      }
+  // The latest state still waiting for its debounced write, so it can be flushed on page hide.
+  const pendingSave = useRef<DemoState | null>(null);
+
+  const flushSave = useCallback(() => {
+    const pending = pendingSave.current;
+    pendingSave.current = null;
+    if (!pending || writesBlocked.current) return;
+    const status = saveDemoStorage(pending);
+    setLastWrite({ state: pending, status });
+    if (status === 'saved') {
+      storageErrorShown.current = false;
       return;
     }
+    // Keep the demo usable if storage is full or blocked, but say so once.
+    if (!storageErrorShown.current) {
+      storageErrorShown.current = true;
+      pushToast(
+        'Changes could not be saved in this browser (storage is full or blocked). They will be lost on reload.',
+        'error',
+      );
+    }
+  }, [pushToast]);
 
-    const timer = window.setTimeout(() => {
-      try {
-        window.localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
-      } catch {
-        /* keep the demo usable if storage is full or blocked */
-      }
-    }, 180);
+  const retryStorageClear = useCallback(() => {
+    // An explicit request to clear also discards unreadable data this tab was protecting.
+    const result = clearDemoStorage();
+    if (result === 'cleared') writesBlocked.current = false;
+    setClearStatus(result);
+  }, []);
 
+  useEffect(() => {
+    if (state.settings.persistence) return;
+    // Unreadable saved data that could not be backed up is never removed automatically.
+    setClearStatus(writesBlocked.current ? 'clear-failed' : clearDemoStorage());
+  }, [state.settings.persistence]);
+
+  useEffect(() => {
+    pendingSave.current = null;
+    // State loaded from another tab is already stored; writing it back would ping-pong.
+    if (writesBlocked.current || state === fromOtherTab.current) return;
+    if (!state.settings.persistence) return;
+
+    pendingSave.current = state;
+    const timer = window.setTimeout(flushSave, 180);
     return () => window.clearTimeout(timer);
-  }, [state]);
+  }, [state, flushSave]);
+
+  // A reload or tab close inside the debounce window must not drop the last change.
+  useEffect(() => {
+    const onVisibility = () => {
+      if (document.visibilityState === 'hidden') flushSave();
+    };
+    window.addEventListener('pagehide', flushSave);
+    document.addEventListener('visibilitychange', onVisibility);
+    return () => {
+      window.removeEventListener('pagehide', flushSave);
+      document.removeEventListener('visibilitychange', onVisibility);
+      flushSave();
+    };
+  }, [flushSave]);
+
+  const storageStatus: DemoStorageStatus = state.settings.persistence
+    ? lastWrite?.state === state
+      ? lastWrite.status
+      : writesBlocked.current
+        ? 'save-failed'
+        : state === fromOtherTab.current
+          ? 'saved'
+          : 'saving'
+    : clearStatus;
 
   const setActiveProject = useCallback((projectId: string) => {
     setState((current) =>
@@ -151,10 +276,20 @@ export function DemoProvider({ children }: { children: ReactNode }) {
     );
   }, []);
 
-  const updateSettings = useCallback((patch: Partial<Settings>) => {
+  const updateSettings = useCallback((patch: Partial<Omit<Settings, 'persistence'>>) => {
     setState((current) => ({
       ...current,
       settings: { ...current.settings, ...patch },
+    }));
+  }, []);
+
+  const setPersistence = useCallback((enabled: boolean) => {
+    // Drop a queued write even before React runs the previous effect's cleanup.
+    pendingSave.current = null;
+    if (!enabled) setClearStatus('clearing');
+    setState((current) => ({
+      ...current,
+      settings: { ...current.settings, persistence: enabled },
     }));
   }, []);
 
@@ -272,19 +407,21 @@ export function DemoProvider({ children }: { children: ReactNode }) {
     return suite;
   }, []);
 
-  const createScenario = useCallback(
-    (input: CreateScenarioInput) => {
-      const scenario = buildScenario(
-        input,
-        state.scenarios,
-        createId('scenario', `${input.table}-${input.operation}-${input.identityId}`),
-        new Date().toISOString(),
-      );
-      setState((current) => ({ ...current, scenarios: [...current.scenarios, scenario] }));
-      return scenario;
-    },
-    [state.scenarios],
-  );
+  const createScenario = useCallback((input: CreateScenarioInput) => {
+    const id = createId('scenario', `${input.table}-${input.operation}-${input.identityId}`);
+    const createdAt = new Date().toISOString();
+    // Throws on a duplicate for the caller; the updater re-checks against the latest state.
+    const scenario = buildScenario(input, stateRef.current.scenarios, id, createdAt);
+    setState((current) => {
+      try {
+        buildScenario(input, current.scenarios, id, createdAt);
+      } catch {
+        return current;
+      }
+      return { ...current, scenarios: [...current.scenarios, scenario] };
+    });
+    return scenario;
+  }, []);
 
   const toggleFlag = useCallback((scenarioId: string) => {
     setState((current) => ({
@@ -297,8 +434,9 @@ export function DemoProvider({ children }: { children: ReactNode }) {
 
   const startRun = useCallback(
     (suiteId: string): Run | null => {
-      const suite = state.suites.find((item) => item.id === suiteId);
-      const suiteScenarios = state.scenarios.filter((item) => item.suiteId === suiteId);
+      const { suites, scenarios } = stateRef.current;
+      const suite = suites.find((item) => item.id === suiteId);
+      const suiteScenarios = scenarios.filter((item) => item.suiteId === suiteId);
       if (!suite || suiteScenarios.length === 0) return null;
 
       const runNumber = nextRunRef.current;
@@ -326,7 +464,7 @@ export function DemoProvider({ children }: { children: ReactNode }) {
 
       return prepared.run;
     },
-    [state.suites, state.scenarios],
+    [],
   );
 
   const addEvidence = useCallback((evidence: ExecutionEvidence) => {
@@ -343,14 +481,16 @@ export function DemoProvider({ children }: { children: ReactNode }) {
   const resetDemo = useCallback(() => {
     runTimers.current.forEach((timer) => window.clearTimeout(timer));
     runTimers.current = [];
-    try {
-      window.localStorage.removeItem(STORAGE_KEY);
-    } catch {
-      /* no-op */
-    }
+    pendingSave.current = null;
+    const cleared = clearDemoStorage();
+    if (cleared === 'cleared') writesBlocked.current = false;
     const fresh = createInitialState();
     nextRunRef.current = fresh.nextRunNumber;
-    setState(fresh);
+    if (!stateRef.current.settings.persistence) setClearStatus(cleared);
+    setState({
+      ...fresh,
+      settings: { ...fresh.settings, persistence: stateRef.current.settings.persistence },
+    });
   }, []);
 
   const activeProject = state.projects.find((project) => project.id === state.activeProjectId);
@@ -361,6 +501,9 @@ export function DemoProvider({ children }: { children: ReactNode }) {
       activeProject,
       setActiveProject,
       updateSettings,
+      setPersistence,
+      storageStatus,
+      retryStorageClear,
       createProject,
       createImportedProject,
       deleteImportedProject,
@@ -377,6 +520,9 @@ export function DemoProvider({ children }: { children: ReactNode }) {
       activeProject,
       setActiveProject,
       updateSettings,
+      setPersistence,
+      storageStatus,
+      retryStorageClear,
       createProject,
       createImportedProject,
       deleteImportedProject,

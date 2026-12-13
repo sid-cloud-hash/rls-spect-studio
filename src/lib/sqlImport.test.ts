@@ -226,6 +226,40 @@ describe('migration inventory', () => {
     expect(inventory.statements[1].status).toBe('unsupported');
   });
 
+  it('parses RLS and column changes combined in one ALTER TABLE', () => {
+    const inventory = parse(
+      [
+        'CREATE TABLE public.orders (id uuid, note text);',
+        'ALTER TABLE public.orders ENABLE ROW LEVEL SECURITY, ALTER COLUMN note SET NOT NULL, ADD COLUMN IF NOT EXISTS tag text;',
+      ].join('\n'),
+    );
+
+    const orders = tableByName(inventory, 'orders');
+    expect(orders.rls).toBe('enabled');
+    expect(orders.columns.find((column) => column.name === 'note')?.nullable).toBe(false);
+    expect(orders.columns.find((column) => column.name === 'tag')).toMatchObject({
+      name: 'tag',
+      type: 'text',
+      nullable: true,
+    });
+    expect(orders.columnsComplete).toBe(true);
+    expect(inventory.statements[1].status).toBe('parsed');
+  });
+
+  it('fails closed when a combined ALTER TABLE contains an unsupported action', () => {
+    const inventory = parse(
+      [
+        'CREATE TABLE public.orders (id uuid, note text);',
+        'ALTER TABLE public.orders ENABLE ROW LEVEL SECURITY, DROP COLUMN note;',
+      ].join('\n'),
+    );
+
+    const orders = tableByName(inventory, 'orders');
+    expect(orders.rls).toBe('enabled');
+    expect(orders.columnsComplete).toBe(false);
+    expect(inventory.statements[1].status).toBe('unsupported');
+  });
+
   it('preserves quoted identifiers, schema names and roles', () => {
     const inventory = parse(
       [
@@ -455,4 +489,121 @@ describe('migration inventory', () => {
     expect(serialized).not.toContain('CREATE TABLE t');
     expect(serialized).not.toContain('CREATE POLICY p');
   });
+
+  it('marks tables named inside a DDL DO block as needing review', () => {
+    const inventory = parse(
+      [
+        'CREATE TABLE public.tasks (id uuid primary key, owner_id uuid);',
+        'CREATE TABLE public.notes (id uuid primary key);',
+        'ALTER TABLE public.tasks ENABLE ROW LEVEL SECURITY;',
+        "DO $$ BEGIN EXECUTE 'create policy open on public.tasks using (true)'; END $$;",
+        "DO $$ BEGIN PERFORM 1 FROM public.notes; END $$;",
+      ].join('\n'),
+    );
+    expect(tableByName(inventory, 'tasks').columnsComplete).toBe(false);
+    expect(tableByName(inventory, 'notes').columnsComplete).toBe(true);
+    expect(inventory.warnings.join(' ')).toMatch(/DO block references tasks/);
+    expect(inventory.statements[3]).toMatchObject({ kind: 'DO', status: 'unsupported' });
+  });
+
+  it('models DROP TABLE so a later CREATE TABLE is a fresh table', () => {
+    const inventory = parse(
+      [
+        'CREATE TABLE public.t (id uuid, old_col text);',
+        'CREATE POLICY p ON public.t USING (true);',
+        'DROP TABLE IF EXISTS public.t, public.ghost CASCADE;',
+        'CREATE TABLE public.t (id uuid primary key);',
+      ].join('\n'),
+    );
+    const table = tableByName(inventory, 't');
+    expect(table.columns.map((column) => column.name)).toEqual(['id']);
+    expect(table.policies).toEqual([]);
+    expect(table.columnsComplete).toBe(true);
+    expect(inventory.policyEvents.map((event) => [event.action, event.policyName])).toEqual([
+      ['created', 'p'],
+      ['dropped', 'p'],
+    ]);
+    expect(inventory.warnings.join(' ')).not.toMatch(/duplicate/);
+    expect(inventory.statements.every((statement) => statement.status === 'parsed')).toBe(true);
+  });
+
+  it('warns when DROP TABLE targets an unknown table without IF EXISTS', () => {
+    const inventory = parse('CREATE TABLE a (id uuid);\nDROP TABLE missing;');
+    expect(inventory.statements[1].status).toBe('warning');
+    expect(tableByName(inventory, 'a').columns).toHaveLength(1);
+  });
+
+  it('applies RLS toggles alongside other ALTER TABLE actions', () => {
+    const inventory = parse(
+      [
+        'CREATE TABLE t (id uuid);',
+        'ALTER TABLE t ADD COLUMN x int, ENABLE ROW LEVEL SECURITY;',
+      ].join('\n'),
+    );
+    const table = tableByName(inventory, 't');
+    expect(table.columns.map((column) => column.name)).toEqual(['id', 'x']);
+    expect(table.rls).toBe('enabled');
+    expect(table.columnsComplete).toBe(true);
+    expect(inventory.statements[1].status).toBe('parsed');
+  });
+
+  it('resolves unqualified names to the first search_path schema, per file', () => {
+    const app = [
+      'SET search_path TO "$user", app, public;',
+      'CREATE TABLE todos (id uuid PRIMARY KEY);',
+      'ALTER TABLE todos ENABLE ROW LEVEL SECURITY;',
+      'CREATE POLICY own ON todos FOR SELECT USING (true);',
+      "SELECT pg_catalog.set_config('search_path', 'pg_catalog, \"Billing\", public', false);",
+      'CREATE TABLE invoices (id uuid PRIMARY KEY);',
+      'SET LOCAL search_path = pg_temp, \'Mixed\';',
+      'CREATE TABLE notes (id uuid PRIMARY KEY);',
+      'RESET search_path;',
+      'CREATE TABLE plain (id uuid PRIMARY KEY);',
+      'SET search_path TO app;',
+      'DROP TABLE plain;',
+    ].join('\n');
+    const result = parseMigrationFiles([file(app), file('CREATE TABLE later (id uuid);', '002_next.sql')]);
+    const inventory = result.inventory!;
+    expect(inventory.tables.map((item) => item.displayName).sort()).toEqual(
+      ['Billing.invoices', 'Mixed.notes', 'app.todos', 'later', 'plain'].sort(),
+    );
+    const todos = tableByName(inventory, 'app.todos');
+    expect(todos.rls).toBe('enabled');
+    expect(todos.policies.map((policy) => policy.name)).toEqual(['own']);
+    // DROP TABLE plain under search_path app targets app.plain, which does not exist.
+    expect(inventory.warnings.some((warning) => warning.includes('DROP TABLE app.plain'))).toBe(true);
+    expect(inventory.statements.filter((item) => item.kind === 'SET')[0]?.status).toBe('parsed');
+  });
+
+  it('warns and keeps the current schema when search_path is not a literal', () => {
+    const inventory = parse(
+      [
+        'SET search_path TO app;',
+        "SELECT set_config('search_path', current_setting('app.path'), false);",
+        'CREATE TABLE todos (id uuid PRIMARY KEY);',
+      ].join('\n'),
+    );
+    expect(inventory.tables.map((item) => item.displayName)).toEqual(['app.todos']);
+    expect(inventory.warnings.some((warning) => warning.includes('non-literal'))).toBe(true);
+  });
+
+  it('parses FORCE / NO FORCE RLS and treats OWNER TO as a no-op (pg_dump output)', () => {
+    const inventory = parse(
+      [
+        'CREATE TABLE "public"."t" ("id" uuid NOT NULL);',
+        'ALTER TABLE "public"."t" OWNER TO "postgres";',
+        'ALTER TABLE "public"."t" ENABLE ROW LEVEL SECURITY;',
+        'ALTER TABLE ONLY "public"."t" FORCE ROW LEVEL SECURITY;',
+      ].join('\n'),
+    );
+    const table = tableByName(inventory, 't');
+    expect(table.forced).toBe(true);
+    expect(table.rls).toBe('enabled');
+    expect(table.columnsComplete).toBe(true);
+    expect(inventory.statements.every((statement) => statement.status === 'parsed')).toBe(true);
+
+    const unforced = parse('CREATE TABLE t (id uuid);\nALTER TABLE t FORCE ROW LEVEL SECURITY, NO FORCE ROW LEVEL SECURITY;');
+    expect(tableByName(unforced, 't').forced).toBe(false);
+  });
 });
+

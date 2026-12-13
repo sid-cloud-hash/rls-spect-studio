@@ -47,16 +47,18 @@ function quoteIdent(name: string): string {
 }
 
 function qualifiedTable(table: string): string {
-  const parts = table.split('.').filter(Boolean).slice(-2);
-  if (parts.length === 2) return `${quoteIdent(parts[0])}.${quoteIdent(parts[1])}`;
-  return quoteIdent(parts[0] ?? table);
+  const parts = table.split('.');
+  if (parts.length === 1 && parts[0]) return quoteIdent(parts[0]);
+  if (parts.length === 2 && parts[0] && parts[1]) return `${quoteIdent(parts[0])}.${quoteIdent(parts[1])}`;
+  // "a"."b.c" and "a.b"."c" share the display name a.b.c: never guess the split.
+  return '<schema>.<table>';
 }
 
 function operationSql(table: string, operation: Operation, expected: 'allow' | 'deny'): string {
   const target = qualifiedTable(table);
   const header = [
     '-- Suggestion only. Review the schema and existing policies before running.',
-    '-- Replace <owner_column> and <policy_name> with real values from your migrations.',
+    '-- Replace <owner_column>, <policy_name> and any <schema>.<table> placeholder with real values from your migrations.',
   ];
   if (expected === 'deny') {
     return [
@@ -66,12 +68,12 @@ function operationSql(table: string, operation: Operation, expected: 'allow' | '
       `drop policy if exists <policy_name> on ${target};`,
       `create policy <policy_name> on ${target}`,
       operation === 'INSERT'
-        ? `  for insert to authenticated\n  with check (<owner_column> = auth.uid());`
+        ? `  for insert to authenticated\n  with check (<owner_column> = (select auth.uid()));`
         : operation === 'UPDATE'
-          ? `  for update to authenticated\n  using (<owner_column> = auth.uid())\n  with check (<owner_column> = auth.uid());`
+          ? `  for update to authenticated\n  using (<owner_column> = (select auth.uid()))\n  with check (<owner_column> = (select auth.uid()));`
           : operation === 'DELETE'
-            ? `  for delete to authenticated\n  using (<owner_column> = auth.uid());`
-            : `  for select to authenticated\n  using (<owner_column> = auth.uid());`,
+            ? `  for delete to authenticated\n  using (<owner_column> = (select auth.uid()));`
+            : `  for select to authenticated\n  using (<owner_column> = (select auth.uid()));`,
     ].join('\n');
   }
   return [
@@ -80,12 +82,12 @@ function operationSql(table: string, operation: Operation, expected: 'allow' | '
     `-- Add or widen the policy for this ${operation.toLowerCase()}:`,
     `create policy <policy_name> on ${target}`,
     operation === 'INSERT'
-      ? `  for insert to authenticated\n  with check (<owner_column> = auth.uid());`
+      ? `  for insert to authenticated\n  with check (<owner_column> = (select auth.uid()));`
       : operation === 'UPDATE'
-        ? `  for update to authenticated\n  using (<owner_column> = auth.uid())\n  with check (<owner_column> = auth.uid());`
+        ? `  for update to authenticated\n  using (<owner_column> = (select auth.uid()))\n  with check (<owner_column> = (select auth.uid()));`
         : operation === 'DELETE'
-          ? `  for delete to authenticated\n  using (<owner_column> = auth.uid());`
-          : `  for select to authenticated\n  using (<owner_column> = auth.uid());`,
+          ? `  for delete to authenticated\n  using (<owner_column> = (select auth.uid()));`
+          : `  for select to authenticated\n  using (<owner_column> = (select auth.uid()));`,
   ].join('\n');
 }
 

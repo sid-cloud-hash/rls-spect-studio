@@ -6,9 +6,10 @@ explicit evidence rules, and exports a readable report plus an **unexecuted** pg
 Real pgTAP / pg_prove output can be imported as execution evidence and reported separately
 from the fictional demo.
 
-RLSpect Studio is deliberately not a live security scanner. Nothing in this repository
-connects to a database, authenticates a user, executes SQL, or calls a network API. Every
-simulated observation in the product is fictional demo data, and every surface says so.
+RLSpect Studio is deliberately not a live security scanner. The application never connects
+to a database, authenticates a user, executes SQL, or calls a network API. The only code in
+this repository that executes SQL is the opt-in pgTAP test harness and its CI workflow, which
+run a generated pack against a disposable local Supabase stack. Every simulated observation in the product is fictional demo data, and every surface says so.
 Imported execution artifacts are parsed in the browser and are never executed or uploaded.
 
 ## What it does today
@@ -22,12 +23,12 @@ Imported execution artifacts are parsed in the browser and are never executed or
 | Outcome classification | Expected vs observed compared with strict evidence rules | A pass is not a security certification |
 | Reports | Local HTML export, print-to-PDF and clipboard summary | No upload, no signing, no server rendering |
 | pgTAP export | Generates a test pack and README from authored checks | The pack is never run by this app |
-| Execution evidence | Imports TAP / pg_prove / RLSpect JSON output, matches assertions to authored scenario ids, binds the run to the generated pack hash, records a recomputed artifact hash and self-declared environment, classifies runs pessimistically | A parsed pass needs a self-declared local target and matching pack hash; it still does not prove who ran the tests or that the database is secure |
+| Execution evidence | Imports TAP / pg_prove / RLSpect JSON output, matches assertions to authored scenario ids, binds the run to the generated pack hash, records a recomputed artifact hash and self-declared environment, classifies runs pessimistically with typed integrity issues | A parsed pass needs a self-declared local target, matching pack hash and — for JSON — a complete recorded pack identity; it still does not prove who ran the tests or that the database is secure |
 | Verified reporting | Separate report and JSON evidence export built only from imported artifacts, worded as "Parsed assertions passed" | Not a database-wide certification; demo and verified reports never mix |
 
 ## Requirements
 
-- Node.js 20 or newer (CI uses 20; the project is developed on current Node 24)
+- Node.js 22 or newer (CI uses 22; the version is pinned in `.nvmrc`)
 - npm 10 or newer with lockfile v3 support
 - A modern browser
 
@@ -39,7 +40,11 @@ npm run dev        # Vite dev server
 npm run build      # tsc --noEmit && vite build
 npm run preview    # serve the production build
 npm run typecheck  # tsc --noEmit
-npm test           # Vitest (unit + route smoke)
+npm run lint       # ESLint
+npm test           # Vitest (unit, interaction and route smoke)
+npm run test:coverage      # Vitest with coverage report
+npm run test:e2e           # Playwright end-to-end tests (Chromium)
+npm run test:e2e:generate  # regenerate the committed pgTAP pack in supabase/tests
 ```
 
 `npm ci` is the supported install path; the lockfile is committed and CI verifies it.
@@ -84,9 +89,12 @@ native binary is permitted on the target host.
 - A **mismatch** is a question for investigation, not proof of a vulnerability.
 - The Supabase **service role** bypasses RLS. It is displayed as privileged context and is
   never scored as a user outcome.
-- Every result carries **provenance**: currently `demo-simulation` or `demo-fixture`, both
-  simulated. `imported` and `observed` are reserved for future real pgTAP/database output
-  and are never inferred from demo data.
+- Every demo run result carries **provenance** `demo-simulation` or `demo-fixture`, both
+  simulated. Imported pgTAP / pg_prove / JSON output is kept as separate execution-evidence
+  records (with a recomputed artifact hash) and is never merged into demo runs. The
+  `imported` source marks scenarios authored for real execution, such as the pgTAP harness
+  scenarios; `observed` (live database observation) is not produced. Neither is ever
+  inferred from demo data.
 
 ## SQL import and pgTAP workflow
 
@@ -102,11 +110,21 @@ native binary is permitted on the target host.
    two metadata lines shown there (`# target: local disposable Supabase stack` and the
    current pack SHA-256), prepend them to your TAP output, and import the file. The parser
    matches assertions by `Scenario <id>:` tags, recomputes the artifact hash from the
-   imported bytes and only marks a run `passed` when the plan is complete, every assertion
-   matched, the target is self-declared local, the generated pack belongs to the selected
-   project and suite, and the declared pack hash equals the generated pack. Re-importing an
-   evidence JSON re-checks its recorded pack hash and identity against the current
-   selection. Do not insert a hash into the file itself.
+   imported bytes and only marks a run `passed` when the plan is a positive integer exactly
+   equal to the number of assertions numbered 1..plan in order, every assertion matched, the
+   target is self-declared local, the generated pack belongs to the selected project and
+   suite, and the declared pack hash equals the generated pack. A `Result: FAIL`,
+   a failed or dubious subtest, contradictory plans/summaries or numbering, a hosted hint, or
+   a JSON environment that contradicts the embedded raw TAP keeps the record `incomplete`.
+   Re-importing an evidence JSON re-parses its raw TAP and re-checks its recorded pack hash
+   and identity against the current selection; legacy JSON without a complete recorded pack
+   identity never passes. Stored passes are re-derived from their raw TAP and the current
+   authored scenario inventory when state loads: the same plan-count rule is applied, the
+   recorded `projectId` must match the recorded suite, only scenarios owned by that suite and
+   project are used, and scenario ids, match classifications, assertion results and record
+   counts must agree exactly, or the record is downgraded to `incomplete`. Totals are
+   recomputed from the raw TAP rather than trusted from storage.
+   Do not insert a hash into the file itself.
 8. Build a verified execution report or JSON evidence export at
    `/app/reports?type=verified`.
 9. The repository also ships an opt-in end-to-end harness that executes a generated pack
@@ -125,10 +143,11 @@ evidence contracts.
 - No service-role key or other credential exists in the repository or the generated pack.
 - No user-uploaded source code is executed; SQL files are parsed as text only.
 - All demo state is client-side. When persistence is enabled it is stored under
-  `rls-spect-studio:v1` in `localStorage`; disabling persistence removes that key.
-- The only external runtime request is the Google Fonts stylesheet and font files referenced
-  by `index.html`. Self-hosting them and adding a restrictive Content-Security-Policy are
-  recommended before any production deployment.
+  `rls-spect-studio:v1` in `localStorage`; disabling persistence removes that key. Local
+  storage is editable, so it is not tamper-proof; evidence records are revalidated against
+  their raw TAP and the authored scenario inventory on load.
+- Fonts are self-hosted and the production build applies a Content-Security-Policy. The app
+  makes no external runtime requests.
 - Reports are unsigned, editable HTML. They are not certifications and state their limits.
 - Imported execution evidence is parsed in the browser, stored locally, and never uploaded.
   SHA-256 is recomputed from the imported bytes; a hash inside a file is never trusted as
@@ -142,24 +161,55 @@ Current gates (all run locally and in CI via `.github/workflows/ci.yml`):
 
 ```bash
 npm ci
+npm run lint
 npm run typecheck
 npm test
+npm run test:audit-summary
 npm run build
+npm run test:e2e
+npm audit --json
+npm audit --omit=dev --json
 ```
 
 The test suite covers classification honesty rules, agreement denominators, provenance,
 identity-kind privilege handling, deterministic simulation, scenario creation, run
-completion, persisted-state validation and migration, report generation, TAP parsing,
-evidence classification and matching (including unstated, local and hosted targets, missing,
-matching and mismatched pack hashes, missing project or suite, artifact hash recomputation
-and JSON round-trips), deterministic insights, verified-report escaping and route smoke
-rendering. It does not claim runtime security coverage of any database.
+completion, persisted-state validation and migration, report generation, TAP parsing
+including typed integrity issues (failed subtests, contradictory summaries and plans,
+numbering including entirely unnumbered output, conflicting target/hash headers, hosted
+hints), the shared plan-completeness rule (positive plan, exact assertion count, ordered
+1..plan numbering), evidence classification and matching (including unstated, local and
+hosted targets, missing, matching and mismatched pack hashes, missing project or suite,
+artifact hash recomputation and JSON round-trips), raw-TAP-authoritative JSON imports,
+load-time revalidation of stored passes against the plan rule, recorded project/suite
+identity and the authored scenario inventory, generator preflight including effective role,
+ownership, trigger and rewrite-rule checks, combined `ALTER TABLE` parsing, deterministic
+insights, verified-report escaping and route smoke rendering. It does not claim runtime
+security coverage of any database.
+
+The CI `audit` job runs the summarizer's validation tests (`npm run test:audit-summary`,
+Node's built-in test runner), then both audit commands. Each report is validated fail-closed
+against its recorded exit status: `auditReportVersion: 2`, expected npm audit structure,
+non-negative integer severity counts consistent with the total and the detail entries,
+well-formed vulnerability details (package name matching its object key, boolean `isDirect`,
+valid `via` dependency names or advisory objects, and supported `range`/`nodes`/`effects`/
+`fixAvailable` shapes), per-detail severities matching every metadata severity bucket, no
+npm error object, and exit 0 only with zero findings / exit 1 only with findings. A
+malformed, missing or contradictory report fails the job instead of being shown as a clean
+scan. Valid findings are report-only and never change the verify job's typecheck, test or
+build results. Exit statuses, the human-readable summary and both JSON reports are written
+into the run summary and uploaded as the `dependency-audit` artifact even when validation
+fails. See [docs/DEPENDENCY_AUDIT.md](docs/DEPENDENCY_AUDIT.md) for the dated findings and
+production impact assessment.
 
 `.github/workflows/pgtap-e2e.yml` additionally generates the pgTAP pack, starts a disposable
-local Supabase stack, verifies the database target is local, and runs `supabase test db`.
+local Supabase stack, verifies the exact project container and published DB port, runs
+`supabase test db`, then runs negative controls that disable RLS, revoke INSERT, grant
+`BYPASSRLS` to `authenticated`, transfer effective ownership, add a BEFORE DELETE trigger and
+add a rewrite rule. Each control must exit non-zero with its intended preflight diagnostic
+before `supabase db reset` restores a passing run.
 
-See [docs/BASELINE_AUDIT.md](docs/BASELINE_AUDIT.md) for the audit history and current
-finding status.
+[docs/BASELINE_AUDIT.md](docs/BASELINE_AUDIT.md) is a historical pre-1.0 audit record. See
+[CHANGELOG.md](CHANGELOG.md) for release changes.
 
 ## Known limitations
 
@@ -178,9 +228,36 @@ finding status.
 - The pgTAP end-to-end harness proves one generated pack against one disposable local schema
   (`public.tasks`). It does not certify other schemas or hosted projects, and the workbench
   itself still never executes the pack.
+- The runtime preflight checks the conditions it can read from the catalogs — RLS enabled,
+  `authenticated` not superuser/BYPASSRLS, no effective ownership without forced RLS, no
+  enabled user-defined trigger or non-`_RETURN` rewrite rule, and required INSERT privileges.
+  It does not certify a policy's correctness, and it conservatively rejects trigger- or
+  rule-based schemas even when they might be safe.
+- The local harness is destructive: it runs `supabase db reset`, which drops and recreates the
+  local database. It requires `RLSPECT_ALLOW_DISPOSABLE_RESET=1`, resolves the exact project
+  container and DB port from `supabase/config.toml`, and refuses ambiguous or hosted targets.
+- `localStorage` evidence is revalidated against raw TAP and the current scenario inventory,
+  but it is still editable local storage, not authenticated storage.
+- Dependency audit: two moderate advisories remain in the production React Router
+  dependency and dev-only critical/high advisories remain in Vite/Vitest. Every available
+  fix is a breaking major upgrade and was not applied; see
+  [docs/DEPENDENCY_AUDIT.md](docs/DEPENDENCY_AUDIT.md). The application is not certified
+  free of vulnerabilities.
 - Completed run results are immutable snapshots. Review flags are live annotations on
   scenarios and do not rewrite historical runs.
-- No ESLint configuration yet; typecheck and tests are the current static gates.
-- The production bundle is a single chunk above Vite's 500 kB warning threshold.
-- Accessibility has been implemented and smoke-checked in earlier phases but is not yet
-  covered by automated tests.
+- Automated accessibility checks cover the tested routes only; they do not replace a manual
+  accessibility review.
+
+## Contributing
+
+See [CONTRIBUTING.md](CONTRIBUTING.md) for setup, gates and pull request expectations, and
+[CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md). Changes are recorded in [CHANGELOG.md](CHANGELOG.md).
+
+## Security
+
+Report vulnerabilities privately as described in [SECURITY.md](SECURITY.md). Demo results and
+reports are not security claims.
+
+## License
+
+[MIT](LICENSE) © RLSpect Studio contributors

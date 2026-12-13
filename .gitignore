@@ -9,3 +9,9 @@ yarn-error.log*
 .DS_Store
 Thumbs.db
 pgtap-output/
+audit-output/
+coverage/
+playwright-report/
+test-results/
+blob-report/
+*.tsbuildinfo

@@ -114,6 +114,7 @@
 
 .panel.test-pack__preview {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 0;
   padding-bottom: 0;
   background: var(--surface-2);

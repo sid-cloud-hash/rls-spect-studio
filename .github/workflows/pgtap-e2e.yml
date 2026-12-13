@@ -2,32 +2,32 @@ name: pgTAP E2E
 
 on:
   push:
-    branches:
-      - main
-      - 'feat/**'
-      - 'fix/**'
-      - 'test/**'
+    branches: [main]
   pull_request:
   workflow_dispatch:
 
 permissions:
   contents: read
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   pgtap:
     name: pgTAP against disposable local Supabase
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 30
     env:
       SUPABASE_CLI_VERSION: 3.1.0
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Set up Node
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: 20
+          node-version-file: .nvmrc
           cache: npm
 
       - name: Install from lockfile
@@ -39,22 +39,21 @@ jobs:
       - name: Generate pgTAP pack from the app generator
         run: npm run test:e2e:generate
 
+      # Porcelain status also catches new untracked files, which `git diff` would miss.
       - name: Fail if the committed pack is stale
-        run: git diff --exit-code -- supabase/tests
+        run: test -z "$(git status --porcelain -- supabase/tests)" || { git status --porcelain -- supabase/tests; exit 1; }
 
       - name: Install pinned Supabase CLI
-        uses: supabase/setup-cli@v1
+        uses: supabase/setup-cli@1dedf2c611547ede7232d26866dd3c56ab903bbb # v1.7.3
         with:
           version: ${{ env.SUPABASE_CLI_VERSION }}
 
       - name: Report Supabase CLI version
         run: supabase --version
 
+      # A fresh `supabase start` applies supabase/migrations itself, so no separate `db reset`.
       - name: Start disposable local stack
         run: supabase start
-
-      - name: Apply harness migrations
-        run: supabase db reset
 
       - name: Verify the execution target is local
         run: |
@@ -66,13 +65,55 @@ jobs:
           set -o pipefail
           supabase test db 2>&1 | tee pgtap-output/pgtap-test-db.txt
 
+      - name: Run RLS and privilege negative controls
+        env:
+          RLSPECT_ALLOW_DISPOSABLE_RESET: '1'
+        run: |
+          set -o pipefail
+          bash scripts/run-pgtap-negative-controls.sh 2>&1 | tee pgtap-output/pgtap-negative-controls.txt
+
+      # Mutation check: the same assertions against the same table with RLS switched off must
+      # fail every deny assertion, otherwise a deny check could be passing vacuously. The runtime
+      # preflight would abort the whole file once RLS is off (the negative controls above prove
+      # that), so this step runs a working copy of the pack with only the preflight blocks
+      # removed. The plan and every assertion stay identical. CI's checkout is thrown away after.
+      - name: Remove the runtime preflight from the working copy of the pack
+        run: |
+          set -euo pipefail
+          node -e '
+            const fs = require("node:fs");
+            const file = process.argv[1];
+            const sql = fs.readFileSync(file, "utf8");
+            const out = sql.replace(/^-- RLSpect preflight for .*\ndo (\$rls_preflight\d*\$)[\s\S]*?\1;\n\n?/gm, "");
+            if (out === sql || out.includes("rls_preflight")) { console.error("preflight blocks not found or not fully removed"); process.exit(1); }
+            fs.writeFileSync(file, out);
+          ' supabase/tests/e2e-task-isolation-e2e-tasks_rls_test.sql
+
+      - name: Disable RLS on the harness table
+        run: |
+          set -euo pipefail
+          container="$(docker ps --format '{{.Names}}' | grep -E '^supabase_db_' | head -n 1)"
+          rls="$(docker exec "$container" psql -U postgres -d postgres -v ON_ERROR_STOP=1 -qAt \
+            -c 'alter table public.tasks disable row level security' \
+            -c "select relrowsecurity from pg_class where oid = 'public.tasks'::regclass")"
+          test "$rls" = f || { echo "RLS still enabled on public.tasks: $rls"; exit 1; }
+          echo "RLS disabled on public.tasks"
+
+      # Failures are expected here; the next step checks exactly which ones. --debug makes
+      # pg_prove verbose so every `ok`/`not ok` line is in the output, not just a summary.
+      - name: Run pgTAP tests with RLS disabled (expected to fail)
+        run: supabase test db --debug > pgtap-output/pgtap-rls-disabled.txt 2>&1 || true
+
+      - name: Check every deny assertion fails with RLS disabled
+        run: node scripts/check-rls-mutation.mjs pgtap-output/pgtap-rls-disabled.txt
+
       - name: Stop local stack
         if: always()
         run: supabase stop --no-backup
 
       - name: Upload pgTAP output
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: pgtap-output
           path: pgtap-output/
