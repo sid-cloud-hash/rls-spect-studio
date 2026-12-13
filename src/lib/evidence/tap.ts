@@ -69,19 +69,20 @@ const SUMMARY_FILES_RE = /^files=(\d+),\s*tests=(\d+)/i;
 const SUMMARY_RESULT_RE = /^result:\s*(pass|fail)/i;
 const FAILED_SUBTESTS_RE = /^failed\s+(\d+)\/(\d+)\s+subtests/i;
 
-const META_KEYS: Record<string, MetaKey> = {
-  'supabase-cli': 'supabaseCliVersion',
-  supabase: 'supabaseCliVersion',
-  postgres: 'postgresVersion',
-  postgresql: 'postgresVersion',
-  pgtap: 'pgtapVersion',
-  'executed-at': 'executedAt',
-  executed: 'executedAt',
-  target: 'target',
-  'test-pack-sha256': 'declaredPackSha256',
-  'pack-sha256': 'declaredPackSha256',
-  'artifact-sha256': 'declaredArtifactSha256',
-};
+// A Map, not an object, so a TAP key such as "constructor" can't resolve to a prototype member.
+const META_KEYS = new Map<string, MetaKey>([
+  ['supabase-cli', 'supabaseCliVersion'],
+  ['supabase', 'supabaseCliVersion'],
+  ['postgres', 'postgresVersion'],
+  ['postgresql', 'postgresVersion'],
+  ['pgtap', 'pgtapVersion'],
+  ['executed-at', 'executedAt'],
+  ['executed', 'executedAt'],
+  ['target', 'target'],
+  ['test-pack-sha256', 'declaredPackSha256'],
+  ['pack-sha256', 'declaredPackSha256'],
+  ['artifact-sha256', 'declaredArtifactSha256'],
+]);
 
 type MetaKey =
   | 'supabaseCliVersion'
@@ -105,7 +106,8 @@ function clean(value: string, limit = 400): string {
 
 function metaKey(raw: string): MetaKey | null {
   const key = raw.trim().toLowerCase().replace(/\s+/g, '-');
-  if (META_KEYS[key]) return META_KEYS[key];
+  const known = META_KEYS.get(key);
+  if (known) return known;
   if (key === 'supabase-cli-version') return 'supabaseCliVersion';
   if (key === 'postgres-version' || key === 'postgresql-version') return 'postgresVersion';
   if (key === 'pgtap-version') return 'pgtapVersion';
@@ -261,7 +263,9 @@ export function parseTap(text: string): ParsedTap {
         break;
       }
       const ok = assertion[1].toLowerCase() === 'ok';
-      const parsed = parseDirective(assertion[3] ?? '');
+      // The directive group is optional, so exec() leaves it undefined when absent.
+      const directive = assertion[3] as string | undefined;
+      const parsed = parseDirective(directive ?? '');
       let result: EvidenceAssertionResult = ok ? 'pass' : 'fail';
       if (parsed.directive === 'skip') result = 'skip';
       if (parsed.directive === 'todo') result = 'unknown';

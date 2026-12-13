@@ -22,7 +22,7 @@ describe('static RLS findings', () => {
     const [finding, ...rest] = findStaticRisks(inventoryOf('create table public.invoices (id uuid primary key);'));
     expect(rest).toHaveLength(0);
     expect(finding).toMatchObject({ rule: 'rls-off', severity: 'high', table: 'invoices', id: 'F-01' });
-    expect(finding?.suggestionSql).toBe('ALTER TABLE "public"."invoices" ENABLE ROW LEVEL SECURITY;');
+    expect(finding.suggestionSql).toBe('ALTER TABLE "public"."invoices" ENABLE ROW LEVEL SECURITY;');
   });
 
   it('treats RLS off outside the public schema as medium', () => {
@@ -49,7 +49,7 @@ describe('static RLS findings', () => {
       inventoryOf(`${OWNED}create policy add on public.notes for insert to authenticated with check (true);`),
     );
     expect(finding).toMatchObject({ rule: 'open-insert', severity: 'high' });
-    expect(finding?.risk).toContain('owner_id');
+    expect(finding.risk).toContain('owner_id');
   });
 
   it('flags INSERT WITH CHECK (true) as medium on a table without an owner column', () => {
@@ -89,7 +89,7 @@ create policy send on public.feedback for insert to anon with check (true);`),
       inventoryOf(`${OWNED}create policy "Owner's delete" on public.notes for delete using (owner_id = auth.uid());`),
     );
     expect(finding).toMatchObject({ rule: 'public-role-write', severity: 'low' });
-    expect(finding?.suggestionSql).toBe(`ALTER POLICY "Owner's delete" ON "public"."notes" TO authenticated;`);
+    expect(finding.suggestionSql).toBe(`ALTER POLICY "Owner's delete" ON "public"."notes" TO authenticated;`);
   });
 
   it('does not flag owner-scoped policies or restrictive always-true policies', () => {
@@ -140,7 +140,7 @@ create policy p on public.profiles for insert to authenticated with check (true)
     });
     const [finding] = findStaticRisks(inventory);
     expect(finding).toMatchObject({ rule: 'open-insert', severity: 'high' });
-    expect(finding?.risk).toContain('through id');
+    expect(finding.risk).toContain('through id');
   });
 
   it('ignores open policies that only apply to service_role', () => {
@@ -154,8 +154,8 @@ create policy p on public.profiles for insert to authenticated with check (true)
   it('reports RLS disabled in a later migration even when the table is defined elsewhere', () => {
     const [finding] = findStaticRisks(inventoryOf('alter table public.profiles disable row level security;'));
     expect(finding).toMatchObject({ rule: 'rls-off', severity: 'medium' });
-    expect(finding?.title).toBe('Row level security is disabled on profiles');
-    expect(finding?.risk).toContain('defined outside these files');
+    expect(finding.title).toBe('Row level security is disabled on profiles');
+    expect(finding.risk).toContain('defined outside these files');
   });
 
   it('notes that policies have no effect while RLS is off', () => {
@@ -164,7 +164,7 @@ create policy p on public.profiles for insert to authenticated with check (true)
 create policy own on public.notes for select to authenticated using (owner_id = (select auth.uid()));`),
     );
     expect(finding).toMatchObject({ rule: 'rls-off', severity: 'high' });
-    expect(finding?.risk).toContain('Its policy has no effect until RLS is on.');
+    expect(finding.risk).toContain('Its policy has no effect until RLS is on.');
   });
 
   it('does not flag an open permissive policy that a restrictive owner check narrows', () => {
@@ -190,8 +190,8 @@ create policy open on public.notes for update to authenticated using (true);`),
   using (owner_id = (select auth.uid())) with check (true);`),
     );
     expect(finding).toMatchObject({ rule: 'open-write', severity: 'medium' });
-    expect(finding?.title).toBe('UPDATE policy "edit" does not check the new row');
-    expect(finding?.risk).toContain('changing its owner column');
+    expect(finding.title).toBe('UPDATE policy "edit" does not check the new row');
+    expect(finding.risk).toContain('changing its owner column');
   });
 
   it('treats auth.uid() IS NOT NULL on writes as open to every signed-in user', () => {
@@ -200,8 +200,8 @@ create policy open on public.notes for update to authenticated using (true);`),
   using ((select auth.uid()) is not null);`),
     );
     expect(finding).toMatchObject({ rule: 'open-write', severity: 'high' });
-    expect(finding?.title).toBe('DELETE policy "edit" only checks that someone is signed in');
-    expect(finding?.risk).toContain('any signed-in user can delete');
+    expect(finding.title).toBe('DELETE policy "edit" only checks that someone is signed in');
+    expect(finding.risk).toContain('any signed-in user can delete');
   });
 
   it("treats auth.role() = 'authenticated' on insert as open", () => {
@@ -210,7 +210,7 @@ create policy open on public.notes for update to authenticated using (true);`),
   with check (auth.role() = 'authenticated');`),
     );
     expect(finding).toMatchObject({ rule: 'open-insert', severity: 'high' });
-    expect(finding?.risk).toContain('only asks whether someone is signed in');
+    expect(finding.risk).toContain('only asks whether someone is signed in');
   });
 
   it('does not flag a signed-in-only SELECT policy', () => {
@@ -226,7 +226,7 @@ create policy open on public.notes for update to authenticated using (true);`),
       inventoryOf(`create policy upload on storage.objects for insert to authenticated with check (true);`),
     );
     expect(finding).toMatchObject({ rule: 'open-insert', severity: 'high' });
-    expect(finding?.risk).toContain('any bucket');
+    expect(finding.risk).toContain('any bucket');
   });
 
   it('flags a public view without security_invoker over an RLS table as high', () => {
@@ -236,8 +236,8 @@ create policy open on public.notes for update to authenticated using (true);`),
 create or replace view public.note_feed as select n.id, n.body from public.notes n;`),
     );
     expect(finding).toMatchObject({ rule: 'view-bypass', severity: 'high', table: 'note_feed' });
-    expect(finding?.risk).toContain('It reads public.notes, which has RLS on');
-    expect(finding?.suggestionSql).toBe('ALTER VIEW "public"."note_feed" SET (security_invoker = true);');
+    expect(finding.risk).toContain('It reads public.notes, which has RLS on');
+    expect(finding.suggestionSql).toBe('ALTER VIEW "public"."note_feed" SET (security_invoker = true);');
   });
 
   it('accepts views with security_invoker, set at creation or later', () => {

@@ -37,17 +37,17 @@ export function ScenarioBuilder() {
         project.id === (requestedSuite?.projectId ?? searchParams.get('project') ?? ''),
     ) ??
     activeProject ??
-    state.projects[0];
+    state.projects.at(0);
   const initialSuites = state.suites.filter((suite) => suite.projectId === initialProject?.id);
   const initialSuite =
     requestedSuite && requestedSuite.projectId === initialProject?.id
       ? requestedSuite
-      : initialSuites[0];
+      : initialSuites.at(0);
   const requestedTable = searchParams.get('table');
   const requestedOperation = searchParams.get('operation');
   const initialTable =
     initialProject?.tables.find((table) => table.name === requestedTable)?.name ??
-    initialProject?.tables[0]?.name ??
+    initialProject?.tables.at(0)?.name ??
     '';
   const initialOperation: Operation = OPERATIONS.some(
     (operation) => operation.value === requestedOperation,
@@ -204,7 +204,7 @@ export function ScenarioBuilder() {
           <div>
             <h3>This project has no demo suite</h3>
             <p>A scenario must belong to a suite. Create one, then return to record expected access.</p>
-            <Button size="sm" variant="secondary" icon="plus" onClick={() => setSuiteModal(true)}>
+            <Button size="sm" variant="secondary" icon="plus" onClick={() => { setSuiteModal(true); }}>
               Create demo suite
             </Button>
           </div>
@@ -246,7 +246,7 @@ export function ScenarioBuilder() {
                 <select
                   id="scenario-project"
                   value={projectId}
-                  onChange={(event) => changeProject(event.target.value)}
+                  onChange={(event) => { changeProject(event.target.value); }}
                 >
                   {state.projects.map((item) => (
                     <option key={item.id} value={item.id}>
@@ -260,7 +260,7 @@ export function ScenarioBuilder() {
                 <select
                   id="scenario-suite"
                   value={suiteId}
-                  onChange={(event) => setSuiteId(event.target.value)}
+                  onChange={(event) => { setSuiteId(event.target.value); }}
                   aria-invalid={Boolean(errors.suite)}
                   aria-describedby={errors.suite ? 'scenario-suite-error' : undefined}
                   disabled={suites.length === 0}
@@ -284,7 +284,7 @@ export function ScenarioBuilder() {
               <select
                 id="scenario-table"
                 value={table}
-                onChange={(event) => setTable(event.target.value)}
+                onChange={(event) => { setTable(event.target.value); }}
                 aria-invalid={Boolean(errors.table)}
                 aria-describedby={errors.table ? 'scenario-table-error' : 'scenario-table-hint'}
               >
@@ -334,7 +334,7 @@ export function ScenarioBuilder() {
                       name="operation"
                       value={item.value}
                       checked={operation === item.value}
-                      onChange={() => setOperation(item.value)}
+                      onChange={() => { setOperation(item.value); }}
                     />
                     <span className="choice-card__label mono">{item.value}</span>
                     <span className="choice-card__hint">{item.hint}</span>
@@ -366,7 +366,7 @@ export function ScenarioBuilder() {
                       name="identity"
                       value={item.id}
                       checked={identityId === item.id}
-                      onChange={() => setIdentityId(item.id)}
+                      onChange={() => { setIdentityId(item.id); }}
                     />
                     <span className="avatar avatar--sm" aria-hidden="true">
                       {item.monogram}
@@ -416,7 +416,7 @@ export function ScenarioBuilder() {
                     name="expected"
                     value="allow"
                     checked={expected === 'allow'}
-                    onChange={() => setExpected('allow')}
+                    onChange={() => { setExpected('allow'); }}
                   />
                   <span className="choice-card__label">Allow</span>
                   <span className="choice-card__hint">
@@ -430,7 +430,7 @@ export function ScenarioBuilder() {
                     name="expected"
                     value="deny"
                     checked={expected === 'deny'}
-                    onChange={() => setExpected('deny')}
+                    onChange={() => { setExpected('deny'); }}
                   />
                   <span className="choice-card__label">Deny</span>
                   <span className="choice-card__hint">
@@ -455,7 +455,7 @@ export function ScenarioBuilder() {
                 id="scenario-rationale"
                 rows={3}
                 value={rationale}
-                onChange={(event) => setRationale(event.target.value)}
+                onChange={(event) => { setRationale(event.target.value); }}
                 placeholder="e.g. Anon visitors should never read order rows; the public catalogue path is a separate table."
                 aria-invalid={Boolean(errors.rationale)}
                 aria-describedby={errors.rationale ? 'scenario-rationale-error' : 'scenario-rationale-hint'}
@@ -478,7 +478,7 @@ export function ScenarioBuilder() {
                 id="scenario-evidence"
                 rows={3}
                 value={evidenceNotes}
-                onChange={(event) => setEvidenceNotes(event.target.value)}
+                onChange={(event) => { setEvidenceNotes(event.target.value); }}
                 placeholder="e.g. Accept a filtered SELECT trace plus row counts; any row leak needs a written explanation."
               />
               <p className="field-hint">
@@ -579,7 +579,7 @@ export function ScenarioBuilder() {
       <NewSuiteModal
         projectId={project.id}
         open={suiteModal}
-        onClose={() => setSuiteModal(false)}
+        onClose={() => { setSuiteModal(false); }}
         onCreated={(created) => {
           setSuiteId(created.id);
           setFormError('');

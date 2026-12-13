@@ -25,7 +25,8 @@ export function Modal({ open, onClose, title, description, children, footer, siz
 
   useEffect(() => {
     if (!open) return;
-    const previousFocus = document.activeElement as HTMLElement | null;
+    const active = document.activeElement;
+    const previousFocus = active instanceof HTMLElement ? active : null;
     document.body.classList.add('modal-open');
     const frame = window.requestAnimationFrame(() => {
       const preferred = dialogRef.current?.querySelector<HTMLElement>('[data-autofocus]');

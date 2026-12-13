@@ -4,6 +4,7 @@ import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { ClientReportPanel } from './ClientReportPanel';
 import { parseMigrationFiles } from '../../lib/sqlImport';
 import { ToastProvider } from '../../state/ToastProvider';
+import { expectDefined } from '../../test/expectDefined';
 
 vi.mock('../../lib/download', () => ({ downloadText: vi.fn() }));
 const { downloadText } = await import('../../lib/download');
@@ -30,9 +31,9 @@ describe('ClientReportPanel', () => {
     fireEvent.change(screen.getByLabelText('Prepared by'), { target: { value: '<b>Sid</b>' } });
     fireEvent.click(screen.getByRole('button', { name: /Download client report/ }));
 
-    const call = vi.mocked(downloadText).mock.calls[0];
-    expect(call?.[0]).toMatch(/^rlspect-acme-rls-review-\d{4}-\d{2}-\d{2}\.html$/);
-    expect(call?.[1]).toContain('&lt;b&gt;Sid&lt;/b&gt;');
-    expect(call?.[1]).toContain('RLS-002');
+    const call = expectDefined(vi.mocked(downloadText).mock.calls.at(0), 'download call');
+    expect(call[0]).toMatch(/^rlspect-acme-rls-review-\d{4}-\d{2}-\d{2}\.html$/);
+    expect(call[1]).toContain('&lt;b&gt;Sid&lt;/b&gt;');
+    expect(call[1]).toContain('RLS-002');
   });
 });

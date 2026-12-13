@@ -143,7 +143,7 @@ export function AppLayout() {
         <button
           type="button"
           className="sidebar-scrim"
-          onClick={() => setDrawerOpen(false)}
+          onClick={() => { setDrawerOpen(false); }}
           aria-label="Close navigation"
           tabIndex={-1}
         />
@@ -160,7 +160,7 @@ export function AppLayout() {
             ref={closeButtonRef}
             type="button"
             className="sidebar__close"
-            onClick={() => setDrawerOpen(false)}
+            onClick={() => { setDrawerOpen(false); }}
             aria-label="Close navigation"
           >
             <Icon name="close" size={18} />
@@ -185,7 +185,7 @@ export function AppLayout() {
                   to={item.to}
                   end={item.end ?? false}
                   className={({ isActive }) => cx('side-nav__item', isActive && 'is-active')}
-                  onClick={() => setDrawerOpen(false)}
+                  onClick={() => { setDrawerOpen(false); }}
                 >
                   <Icon name={item.icon} size={16} />
                   <span>{item.label}</span>
@@ -227,7 +227,7 @@ export function AppLayout() {
               ref={menuButtonRef}
               type="button"
               className="topbar-menu"
-              onClick={() => setDrawerOpen(true)}
+              onClick={() => { setDrawerOpen(true); }}
               aria-expanded={drawerOpen}
               aria-controls="app-sidebar"
               aria-label="Open navigation"
@@ -247,7 +247,7 @@ export function AppLayout() {
               <Icon name="database" size={14} />
               <select
                 value={state.activeProjectId}
-                onChange={(event) => setActiveProject(event.target.value)}
+                onChange={(event) => { setActiveProject(event.target.value); }}
               >
                 {state.projects.map((project) => (
                   <option key={project.id} value={project.id}>

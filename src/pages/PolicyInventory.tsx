@@ -93,7 +93,7 @@ function ImportedTableSection({
   const events = inventory.policyEvents.filter(
     (event) => event.schema === table.schema && event.table === table.name,
   );
-  const firstLocation = table.locations[0];
+  const firstLocation = table.locations.at(0);
 
   return (
     <section className="panel inventory-table" aria-labelledby={`table-${table.displayName}`}>
@@ -271,7 +271,7 @@ export function PolicyInventory() {
               <Icon name="plus" size={15} />
               <span>Import another</span>
             </Link>
-            <Button variant="danger" icon="x" onClick={() => setConfirming(true)}>
+            <Button variant="danger" icon="x" onClick={() => { setConfirming(true); }}>
               Delete inventory
             </Button>
           </>
@@ -431,13 +431,13 @@ export function PolicyInventory() {
 
       <Modal
         open={confirming}
-        onClose={() => setConfirming(false)}
+        onClose={() => { setConfirming(false); }}
         title="Delete this static inventory?"
         description="This removes the imported inventory, its imported-checks suite, any checks you created and any local demo runs for this project."
         size="sm"
         footer={
           <>
-            <Button variant="ghost" onClick={() => setConfirming(false)} data-autofocus>
+            <Button variant="ghost" onClick={() => { setConfirming(false); }} data-autofocus>
               Keep inventory
             </Button>
             <Button variant="danger" icon="x" onClick={deleteInventory}>

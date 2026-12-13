@@ -24,7 +24,7 @@ export function Suites() {
   const [query, setQuery] = useState('');
   const requestedProject = searchParams.get('project');
   const project =
-    state.projects.find((item) => item.id === requestedProject) ?? activeProject ?? state.projects[0];
+    state.projects.find((item) => item.id === requestedProject) ?? activeProject ?? state.projects.at(0);
   const [creating, setCreating] = useState(() => searchParams.get('new') === '1');
 
   const suites = useMemo(() => {
@@ -44,7 +44,8 @@ export function Suites() {
     );
     const latestRun = state.runs
       .filter((run) => run.suiteId === suite.id)
-      .sort((a, b) => b.startedAt.localeCompare(a.startedAt))[0];
+      .sort((a, b) => b.startedAt.localeCompare(a.startedAt))
+      .at(0);
     return { scenarios, results, summary: summarizeResults(results), latestRun };
   };
 
@@ -105,10 +106,10 @@ export function Suites() {
         }
         actions={
           <>
-            <Button variant="secondary" icon="grid" onClick={() => navigate('/app/matrix')}>
+            <Button variant="secondary" icon="grid" onClick={() => { void navigate('/app/matrix'); }}>
               Access matrix
             </Button>
-            <Button icon="plus" onClick={() => setCreating(true)}>
+            <Button icon="plus" onClick={() => { setCreating(true); }}>
               New suite
             </Button>
           </>
@@ -121,7 +122,7 @@ export function Suites() {
           <input
             type="search"
             value={query}
-            onChange={(event) => setQuery(event.target.value)}
+            onChange={(event) => { setQuery(event.target.value); }}
             placeholder="Search suites by name or intent"
             aria-label="Search demo suites"
           />
@@ -139,7 +140,7 @@ export function Suites() {
             title="No demo suites in this project yet"
             description="Create a suite such as “Customer isolation”, then add table, identity and expected access checks."
             action={
-              <Button icon="plus" onClick={() => setCreating(true)}>
+              <Button icon="plus" onClick={() => { setCreating(true); }}>
                 Create first suite
               </Button>
             }
@@ -152,7 +153,7 @@ export function Suites() {
             title="No suites match that search"
             description={`Nothing matches “${query.trim()}” in this demo project.`}
             action={
-              <Button variant="secondary" onClick={() => setQuery('')}>
+              <Button variant="secondary" onClick={() => { setQuery(''); }}>
                 Clear search
               </Button>
             }
@@ -241,7 +242,7 @@ export function Suites() {
                     variant="quiet"
                     size="sm"
                     icon="play"
-                    onClick={() => startSuite(suite, scenarios.length)}
+                    onClick={() => { startSuite(suite, scenarios.length); }}
                   >
                     Run demo
                   </Button>
@@ -265,8 +266,8 @@ export function Suites() {
       <NewSuiteModal
         projectId={project.id}
         open={creating}
-        onClose={() => setCreating(false)}
-        onCreated={(suite) => navigate(`/app/suites/${suite.id}`)}
+        onClose={() => { setCreating(false); }}
+        onCreated={(suite) => { void navigate(`/app/suites/${suite.id}`); }}
       />
     </div>
   );

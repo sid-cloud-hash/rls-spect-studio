@@ -18,8 +18,8 @@ afterEach(() => {
 describe('ErrorBoundary', () => {
   it('shows the fallback and resets saved data while keeping a backup', () => {
     // React re-dispatches render errors to window in development; keep the expected one quiet.
-    vi.spyOn(console, 'error').mockImplementation(() => {});
-    const quiet = (event: ErrorEvent) => event.preventDefault();
+    vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const quiet = (event: ErrorEvent) => { event.preventDefault(); };
     window.addEventListener('error', quiet);
     const reload = vi.fn();
     vi.stubGlobal('location', { ...window.location, reload });
@@ -41,8 +41,8 @@ describe('ErrorBoundary', () => {
   });
 
   it('still resets when the backup cannot be written, and keeps at most three backups', () => {
-    vi.spyOn(console, 'error').mockImplementation(() => {});
-    const quiet = (event: ErrorEvent) => event.preventDefault();
+    vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const quiet = (event: ErrorEvent) => { event.preventDefault(); };
     window.addEventListener('error', quiet);
     vi.stubGlobal('location', { ...window.location, reload: vi.fn() });
     for (const time of [1, 2, 3, 4]) {
@@ -71,8 +71,8 @@ describe('ErrorBoundary', () => {
   });
 
   it('shows a page-level message without touching saved data', () => {
-    vi.spyOn(console, 'error').mockImplementation(() => {});
-    const quiet = (event: ErrorEvent) => event.preventDefault();
+    vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const quiet = (event: ErrorEvent) => { event.preventDefault(); };
     window.addEventListener('error', quiet);
     window.localStorage.setItem(STORAGE_KEY, '{"saved":true}');
     render(

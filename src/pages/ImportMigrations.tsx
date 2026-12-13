@@ -344,7 +344,7 @@ export function ImportMigrations() {
                   variant="quiet"
                   size="sm"
                   aria-label={`Remove ${file.name}`}
-                  onClick={() => removeFile(file.name)}
+                  onClick={() => { removeFile(file.name); }}
                 >
                   <Icon name="x" size={15} />
                 </Button>
@@ -503,7 +503,7 @@ export function ImportMigrations() {
                 <input
                   id="import-name"
                   value={name}
-                  onChange={(event) => setName(event.target.value)}
+                  onChange={(event) => { setName(event.target.value); }}
                   placeholder="e.g. Billing migrations · Nov review"
                 />
                 <p className="field-hint">Local label only; it is not sent anywhere.</p>

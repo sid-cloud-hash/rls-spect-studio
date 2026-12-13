@@ -104,8 +104,8 @@ export function AccessMatrix({
         !query ||
         scenario.table.toLowerCase().includes(query) ||
         scenario.operation.toLowerCase().includes(query) ||
-        identity?.label.toLowerCase().includes(query) ||
-        identity?.shortLabel.toLowerCase().includes(query);
+        (identity !== undefined &&
+          (identity.label.toLowerCase().includes(query) || identity.shortLabel.toLowerCase().includes(query)));
       const matchesOperation = operation === 'ALL' || scenario.operation === operation;
       const outcome = outcomeFor(scenario);
       const matchesAttention =
@@ -238,14 +238,14 @@ export function AccessMatrix({
             type="search"
             placeholder="Find a table or identity…"
             value={searchTerm}
-            onChange={(event) => setSearchTerm(event.target.value)}
+            onChange={(event) => { setSearchTerm(event.target.value); }}
           />
         </div>
         <label className="inline-select">
           <span>Operation</span>
           <select
             value={operation}
-            onChange={(event) => setOperation(event.target.value as 'ALL' | Operation)}
+            onChange={(event) => { setOperation(event.target.value as 'ALL' | Operation); }}
           >
             <option value="ALL">All operations</option>
             {operationOrder.map((item) => (
@@ -259,7 +259,7 @@ export function AccessMatrix({
           <input
             type="checkbox"
             checked={attentionOnly}
-            onChange={(event) => setAttentionOnly(event.target.checked)}
+            onChange={(event) => { setAttentionOnly(event.target.checked); }}
           />
           Needs attention only
         </label>
@@ -446,7 +446,7 @@ export function AccessMatrix({
                 >
                   {selected.flagged ? 'Remove review flag' : 'Flag for review'}
                 </Button>
-                <Button variant="ghost" size="sm" icon="copy" onClick={copyCase}>
+                <Button variant="ghost" size="sm" icon="copy" onClick={() => { void copyCase(); }}>
                   Copy case
                 </Button>
               </div>
@@ -587,7 +587,7 @@ function MatrixGroup({
                     `matrix-cell--${state}`,
                     selectedId === scenario.id && 'is-selected',
                   )}
-                  onClick={() => onSelect(scenario.id)}
+                  onClick={() => { onSelect(scenario.id); }}
                   aria-pressed={selectedId === scenario.id}
                   aria-label={`${row.table} ${row.operation} for ${identity.label}: ${
                     matrixStateLabels[state]

@@ -19,7 +19,7 @@ export function Matrix() {
 
   const requestedProject = searchParams.get('project');
   const project =
-    state.projects.find((item) => item.id === requestedProject) ?? activeProject ?? state.projects[0];
+    state.projects.find((item) => item.id === requestedProject) ?? activeProject ?? state.projects.at(0);
   const requestedSuite = searchParams.get('suite');
   const suite =
     project && requestedSuite
@@ -150,7 +150,7 @@ export function Matrix() {
           <span>Suite scope</span>
           <select
             value={suite?.id ?? 'all'}
-            onChange={(event) => updateScope(project.id, event.target.value)}
+            onChange={(event) => { updateScope(project.id, event.target.value); }}
           >
             <option value="all">All suites · {project.tables.length} tables</option>
             {suites.map((item) => (

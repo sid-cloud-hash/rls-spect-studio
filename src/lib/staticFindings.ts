@@ -280,7 +280,7 @@ function tableFindings(table: ImportedTable): Omit<StaticFinding, 'id'>[] {
       severity: exposed && table.definedInFiles ? 'high' : 'medium',
       table: table.displayName,
       policy: null,
-      location: table.rlsLocations.at(-1) ?? table.locations[0] ?? null,
+      location: table.rlsLocations.at(-1) ?? table.locations.at(0) ?? null,
       title: `Row level security is ${explicitlyDisabled ? 'disabled' : 'never enabled'} on ${table.displayName}`,
       risk:
         (exposed

@@ -15,6 +15,7 @@ import { prepareDemoRun } from './engine';
 import { parseTap } from './evidence/tap';
 import { createInitialState } from '../data/fixtures';
 import type { DemoState, ExecutionEvidence, Run, Scenario } from './types';
+import { expectDefined } from '../test/expectDefined';
 
 const createdAt = '2026-11-16T12:00:00.000Z';
 
@@ -387,9 +388,9 @@ describe('persisted state validation and migration', () => {
       schemaVersion: 3,
       evidence: [legacyEvidence],
     });
-    expect(downgraded?.evidence?.[0].status).toBe('incomplete');
+    expect(downgraded?.evidence[0].status).toBe('incomplete');
     expect(
-      downgraded?.evidence?.[0].warnings.some((warning) => /Reclassified as incomplete/i.test(warning)),
+      downgraded?.evidence[0].warnings.some((warning) => /Reclassified as incomplete/i.test(warning)),
     ).toBe(true);
 
     const bound = {
@@ -398,23 +399,23 @@ describe('persisted state validation and migration', () => {
       environment: { targetClass: 'self-declared-local' },
     };
     const kept = normalizeState({ ...createInitialState(), schemaVersion: 3, evidence: [bound] });
-    expect(kept?.evidence?.[0].status).toBe('incomplete');
+    expect(kept?.evidence[0].status).toBe('incomplete');
     expect(
-      kept?.evidence?.[0].warnings.some((warning) => /raw TAP/i.test(warning)),
+      kept?.evidence[0].warnings.some((warning) => /raw TAP/i.test(warning)),
     ).toBe(true);
   });
 
   it('keeps a stored pass only when complete raw TAP agrees with its derived fields', () => {
     const record = passedEvidence();
     const normalized = normalizeState(stateWithEvidence([record]));
-    expect(normalized?.evidence?.[0].status).toBe('passed');
+    expect(normalized?.evidence[0].status).toBe('passed');
   });
 
   it('keeps a valid two-assertion, two-scenario stored pass', () => {
     const normalized = normalizeState(
       stateWithEvidence([twoScenarioEvidence()], twoScenarios()),
     );
-    expect(normalized?.evidence?.[0].status).toBe('passed');
+    expect(normalized?.evidence[0].status).toBe('passed');
   });
 
   it('downgrades a stored pass whose raw TAP has only a pg_prove test count', () => {
@@ -440,9 +441,9 @@ describe('persisted state validation and migration', () => {
     });
 
     const normalized = normalizeState(stateWithEvidence([record]));
-    expect(normalized?.evidence?.[0].status).toBe('incomplete');
+    expect(normalized?.evidence[0].status).toBe('incomplete');
     expect(
-      normalized?.evidence?.[0].warnings.some((warning) => /TAP plan|complete run/i.test(warning)),
+      normalized?.evidence[0].warnings.some((warning) => /TAP plan|complete run/i.test(warning)),
     ).toBe(true);
   });
 
@@ -458,9 +459,9 @@ describe('persisted state validation and migration', () => {
     };
 
     const normalized = normalizeState(stateWithEvidence([altered], twoScenarios()));
-    expect(normalized?.evidence?.[0].status).toBe('incomplete');
+    expect(normalized?.evidence[0].status).toBe('incomplete');
     expect(
-      normalized?.evidence?.[0].warnings.some((warning) =>
+      normalized?.evidence[0].warnings.some((warning) =>
         /assertions? but the TAP plan|complete run/i.test(warning),
       ),
     ).toBe(true);
@@ -478,7 +479,7 @@ describe('persisted state validation and migration', () => {
     };
 
     const normalized = normalizeState(stateWithEvidence([altered], twoScenarios()));
-    expect(normalized?.evidence?.[0].status).toBe('incomplete');
+    expect(normalized?.evidence[0].status).toBe('incomplete');
   });
 
   it('downgrades a stored pass whose TAP plan is not positive', () => {
@@ -497,9 +498,9 @@ describe('persisted state validation and migration', () => {
     };
 
     const normalized = normalizeState(stateWithEvidence([altered]));
-    expect(normalized?.evidence?.[0].status).toBe('incomplete');
+    expect(normalized?.evidence[0].status).toBe('incomplete');
     expect(
-      normalized?.evidence?.[0].warnings.some((warning) => /positive integer/i.test(warning)),
+      normalized?.evidence[0].warnings.some((warning) => /positive integer/i.test(warning)),
     ).toBe(true);
   });
 
@@ -510,9 +511,9 @@ describe('persisted state validation and migration', () => {
       : base;
 
     const normalized = normalizeState(stateWithEvidence([moved], twoScenarios()));
-    expect(normalized?.evidence?.[0].status).toBe('incomplete');
+    expect(normalized?.evidence[0].status).toBe('incomplete');
     expect(
-      normalized?.evidence?.[0].warnings.some((warning) => /suite and project/i.test(warning)),
+      normalized?.evidence[0].warnings.some((warning) => /suite and project/i.test(warning)),
     ).toBe(true);
   });
 
@@ -523,7 +524,7 @@ describe('persisted state validation and migration', () => {
       schemaVersion: 3,
       evidence: [twoScenarioEvidence()],
     });
-    expect(normalized?.evidence?.[0].status).toBe('incomplete');
+    expect(normalized?.evidence[0].status).toBe('incomplete');
   });
 
   it('downgrades a stored pass when a scenario belongs to another project', () => {
@@ -539,7 +540,7 @@ describe('persisted state validation and migration', () => {
     ];
 
     const normalized = normalizeState(stateWithEvidence([twoScenarioEvidence()], two));
-    expect(normalized?.evidence?.[0].status).toBe('incomplete');
+    expect(normalized?.evidence[0].status).toBe('incomplete');
   });
 
   it('downgrades a stored pass whose derived fields disagree with the raw TAP', () => {
@@ -547,9 +548,9 @@ describe('persisted state validation and migration', () => {
     tampered.assertions[0].description = 'Scenario scenario-a: forged wording';
 
     const normalized = normalizeState(stateWithEvidence([tampered]));
-    expect(normalized?.evidence?.[0].status).toBe('incomplete');
+    expect(normalized?.evidence[0].status).toBe('incomplete');
     expect(
-      normalized?.evidence?.[0].warnings.some((warning) => /raw TAP/i.test(warning)),
+      normalized?.evidence[0].warnings.some((warning) => /raw TAP/i.test(warning)),
     ).toBe(true);
   });
 
@@ -560,7 +561,7 @@ describe('persisted state validation and migration', () => {
     const normalized = normalizeState(
       stateWithEvidence([truncated, { ...missing, id: 'EVD-missing' }]),
     );
-    expect(normalized?.evidence?.map((item) => item.status)).toEqual([
+    expect(normalized?.evidence.map((item) => item.status)).toEqual([
       'incomplete',
       'incomplete',
     ]);
@@ -569,15 +570,15 @@ describe('persisted state validation and migration', () => {
   it('never upgrades an incomplete stored record with valid raw TAP', () => {
     const incomplete = passedEvidence({ status: 'incomplete' });
     const normalized = normalizeState(stateWithEvidence([incomplete]));
-    expect(normalized?.evidence?.[0].status).toBe('incomplete');
+    expect(normalized?.evidence[0].status).toBe('incomplete');
   });
 
   it('downgrades a stored pass whose scenario record was removed', () => {
     const removed = passedEvidence({ records: [] });
     const normalized = normalizeState(stateWithEvidence([removed]));
-    expect(normalized?.evidence?.[0].status).toBe('incomplete');
+    expect(normalized?.evidence[0].status).toBe('incomplete');
     expect(
-      normalized?.evidence?.[0].warnings.some((warning) => /scenario records|mismatch/i.test(warning)),
+      normalized?.evidence[0].warnings.some((warning) => /scenario records|mismatch/i.test(warning)),
     ).toBe(true);
   });
 
@@ -585,7 +586,7 @@ describe('persisted state validation and migration', () => {
     const base = passedEvidence();
     const duplicated = { ...base, records: [base.records[0], base.records[0]] };
     const normalized = normalizeState(stateWithEvidence([duplicated]));
-    expect(normalized?.evidence?.[0].status).toBe('incomplete');
+    expect(normalized?.evidence[0].status).toBe('incomplete');
   });
 
   it('downgrades a stored pass whose record references an unknown scenario', () => {
@@ -599,7 +600,7 @@ describe('persisted state validation and migration', () => {
       records: base.records.map((record) => ({ ...record, scenarioId: 'scenario-z' })),
     };
     const normalized = normalizeState(stateWithEvidence([forged]));
-    expect(normalized?.evidence?.[0].status).toBe('incomplete');
+    expect(normalized?.evidence[0].status).toBe('incomplete');
   });
 
   it('downgrades a stored pass whose match classification was rewritten', () => {
@@ -610,7 +611,7 @@ describe('persisted state validation and migration', () => {
       records: base.records.map((record) => ({ ...record, match: 'ambiguous' as const })),
     };
     const normalized = normalizeState(stateWithEvidence([forged]));
-    expect(normalized?.evidence?.[0].status).toBe('incomplete');
+    expect(normalized?.evidence[0].status).toBe('incomplete');
   });
 
   it('downgrades a stored pass whose scenario records were reordered', () => {
@@ -628,7 +629,7 @@ describe('persisted state validation and migration', () => {
         }),
       ]),
     );
-    expect(normalized?.evidence?.[0].status).toBe('incomplete');
+    expect(normalized?.evidence[0].status).toBe('incomplete');
   });
 
   it('recomputes totals from raw TAP instead of trusting stored totals', () => {
@@ -636,8 +637,8 @@ describe('persisted state validation and migration', () => {
       totals: { total: 99, passed: 1, failed: 0, skipped: 0, unknown: 0, missing: 0 },
     });
     const normalized = normalizeState(stateWithEvidence([tampered]));
-    expect(normalized?.evidence?.[0].status).toBe('incomplete');
-    expect(normalized?.evidence?.[0].totals.total).toBe(1);
+    expect(normalized?.evidence[0].status).toBe('incomplete');
+    expect(normalized?.evidence[0].totals.total).toBe(1);
   });
 
   it('preserves user-created projects and scenarios', () => {
@@ -768,15 +769,15 @@ describe('project and inventory validation', () => {
         text: 'create table public.notes (id uuid primary key, owner_id uuid not null);\nalter table public.notes enable row level security;\ncreate policy "own" on public.notes for select using (owner_id = auth.uid());',
       },
     ]);
-    expect(inventory).not.toBeNull();
-    const kept = withProject({ template: 'imported', importedInventory: inventory })?.projects[0];
+    const parsed = expectDefined(inventory, 'parsed inventory');
+    const kept = withProject({ template: 'imported', importedInventory: parsed })?.projects[0];
     expect(kept?.importedInventory).toEqual(inventory);
 
-    const badTable = { ...inventory!.tables[0], policies: [{ name: 'half a policy' }] };
+    const badTable = { ...parsed.tables[0], policies: [{ name: 'half a policy' }] };
     const filtered = withProject({
-      importedInventory: { ...inventory, tables: [badTable, inventory!.tables[0]] },
+      importedInventory: { ...parsed, tables: [badTable, parsed.tables[0]] },
     })?.projects[0];
-    expect(filtered?.importedInventory?.tables).toEqual([inventory!.tables[0]]);
+    expect(filtered?.importedInventory?.tables).toEqual([parsed.tables[0]]);
 
     const dropped = withProject({ importedInventory: { version: 2, tables: 'nope' } })?.projects[0];
     expect(dropped?.importedInventory).toBeUndefined();

@@ -31,8 +31,8 @@ export function ClientReportPanel({ inventory, projectName }: { inventory: Impor
 
   const download = () => {
     const reportDate = localDate();
-    const html = buildClientReportDocument({ inventory, clientName, preparedBy, reportDate });
-    downloadText(clientReportFileName(clientName, reportDate), html, 'text/html;charset=utf-8');
+    const markup = buildClientReportDocument({ inventory, clientName, preparedBy, reportDate });
+    downloadText(clientReportFileName(clientName, reportDate), markup, 'text/html;charset=utf-8');
     pushToast('Client report downloaded. Open it in a browser and print to PDF to send it.', 'success');
   };
 

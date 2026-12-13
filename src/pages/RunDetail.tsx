@@ -41,8 +41,8 @@ export function RunDetail() {
 
   useEffect(() => {
     if (!run || run.status !== 'running') return;
-    const timer = window.setInterval(() => setNow(Date.now()), 250);
-    return () => window.clearInterval(timer);
+    const timer = window.setInterval(() => { setNow(Date.now()); }, 250);
+    return () => { window.clearInterval(timer); };
   }, [run]);
 
   useEffect(() => {
@@ -282,7 +282,7 @@ export function RunDetail() {
                   type="button"
                   className={cx('outcome-filter', outcomeFilter === filter.value && 'is-active')}
                   aria-pressed={outcomeFilter === filter.value}
-                  onClick={() => setOutcomeFilter(filter.value)}
+                  onClick={() => { setOutcomeFilter(filter.value); }}
                 >
                   {filter.label}
                   <span className="outcome-filter__count">{filter.count}</span>
@@ -297,7 +297,7 @@ export function RunDetail() {
                 title="No results in this outcome"
                 description="Clear the filter to return to every check in this demo run."
                 action={
-                  <Button variant="secondary" size="sm" onClick={() => setOutcomeFilter('all')}>
+                  <Button variant="secondary" size="sm" onClick={() => { setOutcomeFilter('all'); }}>
                     Show all checks
                   </Button>
                 }
@@ -399,10 +399,9 @@ export function RunDetail() {
                                   aria-expanded={isOpen}
                                   aria-controls={detailId}
                                   title={isOpen ? 'Hide evidence details' : 'Show evidence details'}
-                                  onClick={() =>
-                                    setExpandedId((current) =>
+                                  onClick={() => { setExpandedId((current) =>
                                       current === result.scenarioId ? null : result.scenarioId,
-                                    )
+                                    ); }
                                   }
                                 >
                                   <Icon

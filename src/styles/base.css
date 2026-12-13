@@ -919,6 +919,7 @@ table.data .cell-muted {
 
 /* ---------- Motion preferences ---------- */
 
+/* stylelint-disable declaration-no-important -- reduced motion must beat every component's own animation and transition, including inline styles. */
 @media (prefers-reduced-motion: reduce) {
   html {
     scroll-behavior: auto;
@@ -949,6 +950,7 @@ table.data .cell-muted {
   animation-iteration-count: 1 !important;
   transition-duration: 0.01ms !important;
 }
+/* stylelint-enable declaration-no-important */
 
 [data-motion='reduced'] .reveal--armed {
   opacity: 1;

@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // Mutation check for the pgTAP pack: run against the harness with RLS *disabled*, every deny
 // assertion must fail. A deny assertion that still passes proves nothing about RLS.
-// Usage: node scripts/check-rls-mutation.mjs <tap-output-file>
+// Usage: node scripts/check-rls-mutation.mjs TAP_OUTPUT_FILE
 import { readFileSync } from 'node:fs';
 import { argv, exit, stderr, stdout } from 'node:process';
 import { pathToFileURL } from 'node:url';
@@ -63,7 +63,7 @@ export function checkRlsMutation(text) {
 if (argv[1] && import.meta.url === pathToFileURL(argv[1]).href) {
   const file = argv[2];
   if (!file) {
-    stderr.write('usage: node scripts/check-rls-mutation.mjs <tap-output-file>\n');
+    stderr.write('usage: node scripts/check-rls-mutation.mjs TAP_OUTPUT_FILE\n');
     exit(2);
   }
   const { plan, errors, summary } = checkRlsMutation(readFileSync(file, 'utf8'));

@@ -6,6 +6,7 @@ import {
   suggestChecks,
 } from './sqlImport';
 import type { ImportedInventory, MigrationFileInput } from './types';
+import { expectDefined } from '../test/expectDefined';
 
 function file(text: string, name = '001_init.sql'): MigrationFileInput {
   return { name, size: new TextEncoder().encode(text).length, text };
@@ -14,14 +15,12 @@ function file(text: string, name = '001_init.sql'): MigrationFileInput {
 function parse(text: string, name = '001_init.sql'): ImportedInventory {
   const result = parseMigrationFiles([file(text, name)]);
   expect(result.errors).toEqual([]);
-  expect(result.inventory).not.toBeNull();
-  return result.inventory!;
+  return expectDefined(result.inventory, 'parsed inventory');
 }
 
 function tableByName(inventory: ImportedInventory, displayName: string) {
   const table = inventory.tables.find((item) => item.displayName === displayName);
-  expect(table).toBeDefined();
-  return table!;
+  return expectDefined(table, `table ${displayName}`);
 }
 
 describe('SQL statement splitting and tokenization', () => {
@@ -410,7 +409,7 @@ describe('migration inventory', () => {
       file('ALTER TABLE public.orders ENABLE ROW LEVEL SECURITY;\nCREATE POLICY p ON public.orders USING (true);', '002_policies.sql'),
     ]);
     expect(result.errors).toEqual([]);
-    const inventory = result.inventory!;
+    const inventory = expectDefined(result.inventory, 'parsed inventory');
     const policy = tableByName(inventory, 'orders').policies[0];
     expect(policy.location).toMatchObject({ file: '002_policies.sql', line: 2, statement: 2 });
     expect(inventory.files).toEqual([
@@ -477,7 +476,10 @@ describe('migration inventory', () => {
     const selectOnly = suggestChecks(tableByName(second, 't'));
     expect(selectOnly.find((suggestion) => suggestion.operation === 'SELECT')?.covered).toBe(true);
     expect(selectOnly.find((suggestion) => suggestion.operation === 'UPDATE')?.covered).toBe(false);
-    const update = selectOnly.find((suggestion) => suggestion.operation === 'UPDATE')!;
+    const update = expectDefined(
+      selectOnly.find((suggestion) => suggestion.operation === 'UPDATE'),
+      'UPDATE suggestion',
+    );
     expect(update.caveat).toMatch(/select visibility/i);
     expect(update.caveat).toMatch(/with check/i);
     expect(JSON.stringify(selectOnly).toLowerCase()).not.toContain('vulnerable');
@@ -565,7 +567,7 @@ describe('migration inventory', () => {
       'DROP TABLE plain;',
     ].join('\n');
     const result = parseMigrationFiles([file(app), file('CREATE TABLE later (id uuid);', '002_next.sql')]);
-    const inventory = result.inventory!;
+    const inventory = expectDefined(result.inventory, 'parsed inventory');
     expect(inventory.tables.map((item) => item.displayName).sort()).toEqual(
       ['Billing.invoices', 'Mixed.notes', 'app.todos', 'later', 'plain'].sort(),
     );
