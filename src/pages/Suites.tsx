@@ -106,7 +106,7 @@ export function Suites() {
         }
         actions={
           <>
-            <Button variant="secondary" icon="grid" onClick={() => { void navigate('/app/matrix'); }}>
+            <Button variant="secondary" icon="grid" onClick={() => { navigate('/app/matrix'); }}>
               Access matrix
             </Button>
             <Button icon="plus" onClick={() => { setCreating(true); }}>
@@ -267,7 +267,7 @@ export function Suites() {
         projectId={project.id}
         open={creating}
         onClose={() => { setCreating(false); }}
-        onCreated={(suite) => { void navigate(`/app/suites/${suite.id}`); }}
+        onCreated={(suite) => { navigate(`/app/suites/${suite.id}`); }}
       />
     </div>
   );

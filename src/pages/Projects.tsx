@@ -113,7 +113,7 @@ export function Projects() {
         }
         actions={
           <>
-            <Button variant="secondary" icon="grid" onClick={() => { void navigate('/app/matrix'); }}>
+            <Button variant="secondary" icon="grid" onClick={() => { navigate('/app/matrix'); }}>
               Open matrix
             </Button>
             <Button icon="plus" onClick={() => { setCreating(true); }}>

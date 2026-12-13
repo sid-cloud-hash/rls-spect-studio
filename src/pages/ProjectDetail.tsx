@@ -376,7 +376,7 @@ export function ProjectDetail() {
         projectId={project.id}
         open={suiteModal}
         onClose={() => { setSuiteModal(false); }}
-        onCreated={(suite) => { void navigate(`/app/suites/${suite.id}`); }}
+        onCreated={(suite) => { navigate(`/app/suites/${suite.id}`); }}
       />
     </div>
   );

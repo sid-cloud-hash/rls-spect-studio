@@ -20,12 +20,16 @@ function Harness() {
 }
 
 // jsdom has no layout, so offsetParent is always null; Modal uses it to skip hidden controls.
+// offsetParent lives on the prototype shared by every element type, one level above <span>'s own.
+const elementPrototype = Object.getPrototypeOf(
+  Object.getPrototypeOf(document.createElement('span')),
+) as object;
 const offsetParent = expectDefined(
-  Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'offsetParent'),
+  Object.getOwnPropertyDescriptor(elementPrototype, 'offsetParent'),
   'offsetParent descriptor',
 );
 beforeAll(() => {
-  Object.defineProperty(HTMLElement.prototype, 'offsetParent', {
+  Object.defineProperty(elementPrototype, 'offsetParent', {
     configurable: true,
     get(this: HTMLElement) {
       return this.parentElement;
@@ -33,7 +37,7 @@ beforeAll(() => {
   });
 });
 afterAll(() => {
-  Object.defineProperty(HTMLElement.prototype, 'offsetParent', offsetParent);
+  Object.defineProperty(elementPrototype, 'offsetParent', offsetParent);
   cleanup();
 });
 
