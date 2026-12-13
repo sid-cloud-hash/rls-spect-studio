@@ -15,8 +15,8 @@ test('reviews the vulnerable sample and downloads a client report', async ({ pag
   const { violations } = await new AxeBuilder({ page }).include('.client-report').analyze();
   expect(violations.filter((violation) => violation.impact === 'serious' || violation.impact === 'critical')).toEqual([]);
 
-  await page.getByLabel('Client').fill('Notely');
-  await page.getByLabel('Prepared by').fill('Sample Analyst');
+  await page.getByLabel('Client', { exact: true }).fill('Notely');
+  await page.getByLabel('Prepared by', { exact: true }).fill('Sample Analyst');
   const [download] = await Promise.all([
     page.waitForEvent('download'),
     page.getByRole('button', { name: 'Download client report' }).click(),
