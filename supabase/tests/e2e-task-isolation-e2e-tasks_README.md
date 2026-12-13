@@ -139,7 +139,8 @@ _None._
 
 ## Cleanup and rollback
 
-- The file starts with `begin;` and ends with `rollback;`.
+- The file starts with `begin;` and ends with `rollback;`. Right after `begin;` it sets
+  `standard_conforming_strings` on for the transaction, so quoted values read exactly as written.
 - Any fixture rows, JWT settings, and row changes (including denied DELETE attempts) are
   discarded with the transaction.
 - The generated SQL contains no `commit`, `truncate`, `drop table`, or fixture cleanup

@@ -131,6 +131,7 @@ describe('pgTAP test pack generation', () => {
 
     const sql = pack.sqlFile?.contents ?? '';
     expect(sql).toContain('begin;');
+    expect(sql).toContain('begin;\n\n-- Literals below double their single quotes and never use backslash escapes.\nset local standard_conforming_strings = on;');
     expect(sql).toContain('create extension if not exists pgtap with schema extensions;');
     expect(sql).toContain('select plan(7);');
     expect(sql).toContain('set local role authenticated;');

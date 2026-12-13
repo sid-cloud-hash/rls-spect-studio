@@ -4,8 +4,10 @@ import {
   buildScenario,
   completeRun,
   loadPersistedState,
+  MAX_EVIDENCE_RECORDS,
   normalizeState,
   observationProvenanceFor,
+  pruneBackups,
   STORAGE_KEY,
 } from './demoState';
 import { parseMigrationFiles } from './sqlImport';
@@ -828,5 +830,51 @@ describe('loading persisted state', () => {
       1,
     );
     expect(result.recovery).toEqual({ backupKey: null });
+  });
+});
+
+describe('storage limits', () => {
+  it('keeps only the newest evidence records and shortens version strings', () => {
+    const records = Array.from({ length: MAX_EVIDENCE_RECORDS + 5 }, (_, index) =>
+      passedEvidence({
+        id: `EVD-${index}`,
+        environment: {
+          supabaseCliVersion: 'v'.repeat(5000),
+          postgresVersion: null,
+          pgtapVersion: null,
+          targetClass: 'self-declared-local',
+        },
+        executedAt: 'x'.repeat(5000),
+      }),
+    );
+    const state = normalizeState(stateWithEvidence(records));
+    expect(state?.evidence).toHaveLength(MAX_EVIDENCE_RECORDS);
+    expect(state?.evidence[0]?.id).toBe('EVD-0');
+    expect(state?.evidence[0]?.environment.supabaseCliVersion).toHaveLength(200);
+    expect(state?.evidence[0]?.executedAt).toHaveLength(60);
+  });
+
+  it('prunes old backups and leaves other keys alone', () => {
+    const store = new Map<string, string>([
+      [`${STORAGE_KEY}:backup-10`, 'a'],
+      [`${STORAGE_KEY}:backup-30`, 'c'],
+      [`${STORAGE_KEY}:backup-20`, 'b'],
+      [`${STORAGE_KEY}:backup-40`, 'd'],
+      [STORAGE_KEY, 'live'],
+      ['other', 'x'],
+    ]);
+    const storage = {
+      get length() {
+        return store.size;
+      },
+      key: (index: number) => [...store.keys()][index] ?? null,
+      removeItem: (key: string) => {
+        store.delete(key);
+      },
+    };
+    pruneBackups(storage, 2);
+    expect([...store.keys()].sort()).toEqual(
+      [`${STORAGE_KEY}:backup-30`, `${STORAGE_KEY}:backup-40`, STORAGE_KEY, 'other'].sort(),
+    );
   });
 });

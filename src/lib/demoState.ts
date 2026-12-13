@@ -35,6 +35,7 @@ import type {
   ImportedRlsState,
   ImportedStatement,
   ImportedTable,
+  ImportedView,
   ObservationProvenance,
   ObservationSource,
   ObservedResult,
@@ -210,6 +211,19 @@ function isImportedTable(value: unknown): value is ImportedTable {
   );
 }
 
+function isImportedView(value: unknown): value is ImportedView {
+  return (
+    isRecord(value) &&
+    isString(value.schema) &&
+    isString(value.name) &&
+    isString(value.displayName) &&
+    typeof value.materialized === 'boolean' &&
+    typeof value.securityInvoker === 'boolean' &&
+    isStringList(value.sources) &&
+    isLocation(value.location)
+  );
+}
+
 /**
  * A malformed inventory table is dropped whole, never partially repaired:
  * silently losing one (e.g. restrictive) policy could turn a generated deny
@@ -259,6 +273,7 @@ function normalizeInventory(value: unknown): ImportedInventory | null {
     importedAt: value.importedAt,
     files: inventory.files,
     tables: value.tables.filter(isImportedTable),
+    ...(Array.isArray(value.views) ? { views: value.views.filter(isImportedView) } : {}),
     policyEvents: inventory.policyEvents,
     statements: inventory.statements,
     warnings: inventory.warnings,
@@ -406,14 +421,21 @@ function asStringArray(value: unknown, limit = 25): string[] {
   return value.filter(isString).slice(0, limit).map((item) => item.slice(0, 400));
 }
 
+/** Version strings come from imported files; keep them short so storage stays small. */
+const MAX_ENVIRONMENT_FIELD = 200;
+
 function normalizeEnvironment(value: unknown): EvidenceEnvironment {
   const candidate = isRecord(value) ? value : {};
   return {
     supabaseCliVersion: isString(candidate.supabaseCliVersion)
-      ? candidate.supabaseCliVersion
+      ? candidate.supabaseCliVersion.slice(0, MAX_ENVIRONMENT_FIELD)
       : null,
-    postgresVersion: isString(candidate.postgresVersion) ? candidate.postgresVersion : null,
-    pgtapVersion: isString(candidate.pgtapVersion) ? candidate.pgtapVersion : null,
+    postgresVersion: isString(candidate.postgresVersion)
+      ? candidate.postgresVersion.slice(0, MAX_ENVIRONMENT_FIELD)
+      : null,
+    pgtapVersion: isString(candidate.pgtapVersion)
+      ? candidate.pgtapVersion.slice(0, MAX_ENVIRONMENT_FIELD)
+      : null,
     targetClass: includes(TARGET_CLASSES, candidate.targetClass)
       ? candidate.targetClass
       : 'unstated',
@@ -877,6 +899,7 @@ export function normalizeState(value: unknown): DemoState | null {
     ? value.evidence
         .map((item) => normalizeEvidence(item, { suites, scenarios: recoveredScenarios }))
         .filter((item): item is ExecutionEvidence => item !== null)
+        .slice(0, MAX_EVIDENCE_RECORDS)
     : [];
 
   return {
@@ -893,6 +916,38 @@ export function normalizeState(value: unknown): DemoState | null {
         : projects[0].id,
     nextRunNumber,
   };
+}
+
+/**
+ * Evidence is stored newest first. Each record can carry up to 40 KB of raw TAP,
+ * so the history is capped to keep well inside a browser's local storage quota.
+ */
+export const MAX_EVIDENCE_RECORDS = 50;
+
+/** How many `:backup-<time>` copies of damaged saved data are kept. */
+export const MAX_BACKUPS = 3;
+
+/** Removes all but the newest {@link MAX_BACKUPS} backup copies. Never throws. */
+export function pruneBackups(
+  storage?: Pick<Storage, 'length' | 'key' | 'removeItem'>,
+  keep: number = MAX_BACKUPS,
+): void {
+  try {
+    storage ??= typeof window === 'undefined' ? undefined : window.localStorage;
+    if (!storage) return;
+    const prefix = `${STORAGE_KEY}:backup-`;
+    const backups: { key: string; time: number }[] = [];
+    for (let index = 0; index < storage.length; index += 1) {
+      const key = storage.key(index);
+      if (!key?.startsWith(prefix)) continue;
+      const time = Number(key.slice(prefix.length));
+      backups.push({ key, time: Number.isFinite(time) ? time : 0 });
+    }
+    backups.sort((a, b) => b.time - a.time);
+    for (const { key } of backups.slice(keep)) storage.removeItem(key);
+  } catch {
+    /* storage unavailable — nothing to prune */
+  }
 }
 
 export interface LoadResult {

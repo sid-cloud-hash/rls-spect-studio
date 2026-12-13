@@ -15,11 +15,13 @@ import {
 } from '../data/fixtures';
 import { prepareDemoRun } from '../lib/engine';
 import {
+  MAX_EVIDENCE_RECORDS,
   STORAGE_KEY,
   applyRunCompletion,
   buildScenario,
   loadPersistedState,
   normalizeState,
+  pruneBackups,
 } from '../lib/demoState';
 import type {
   DemoState,
@@ -99,7 +101,12 @@ function createId(prefix: string, seed: string): string {
 
 export function DemoProvider({ children }: { children: ReactNode }) {
   const { pushToast } = useToast();
-  const [boot] = useState(() => loadPersistedState());
+  const [boot] = useState(() => {
+    const result = loadPersistedState();
+    // Old copies of damaged data pile up otherwise; keep only the newest few.
+    if (result.recovery?.backupKey) pruneBackups();
+    return result;
+  });
   const [state, setState] = useState<DemoState>(boot.state);
   const stateRef = useRef(state);
   stateRef.current = state;
@@ -468,7 +475,10 @@ export function DemoProvider({ children }: { children: ReactNode }) {
   );
 
   const addEvidence = useCallback((evidence: ExecutionEvidence) => {
-    setState((current) => ({ ...current, evidence: [evidence, ...current.evidence] }));
+    setState((current) => ({
+      ...current,
+      evidence: [evidence, ...current.evidence].slice(0, MAX_EVIDENCE_RECORDS),
+    }));
   }, []);
 
   const removeEvidence = useCallback((evidenceId: string) => {

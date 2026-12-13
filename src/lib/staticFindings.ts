@@ -1,4 +1,4 @@
-import type { ImportedInventory, ImportedPolicy, ImportedTable, SourceLocation } from './types';
+import type { ImportedInventory, ImportedPolicy, ImportedTable, ImportedView, SourceLocation } from './types';
 
 /**
  * Static review findings derived only from what imported migration files declare.
@@ -17,7 +17,8 @@ export type FindingRule =
   | 'user-metadata'
   | 'open-read'
   | 'no-policies'
-  | 'public-role-write';
+  | 'public-role-write'
+  | 'view-bypass';
 
 export interface StaticFinding {
   id: string;
@@ -51,6 +52,7 @@ export const FINDING_RULE_CODES: Record<FindingRule, string> = {
   'open-read': 'RLS-005',
   'no-policies': 'RLS-006',
   'public-role-write': 'RLS-007',
+  'view-bypass': 'RLS-008',
 };
 
 const WRITE_COMMANDS = new Set(['INSERT', 'UPDATE', 'DELETE', 'ALL']);
@@ -63,15 +65,40 @@ function qualified(table: Pick<ImportedTable, 'schema' | 'name'>): string {
   return `${quoteIdent(table.schema)}.${quoteIdent(table.name)}`;
 }
 
-/** True for `true`, `(true)`, ` ( TRUE ) ` and similar always-true expressions. */
-export function isAlwaysTrue(expression: string | null): boolean {
-  if (expression === null) return false;
+/** Lowercases and peels balanced outer parentheses without a regex over untrusted input. */
+function peel(expression: string): string {
   let value = expression.trim().toLowerCase();
-  // Peel balanced outer parentheses without a regex over untrusted input.
   while (value.startsWith('(') && value.endsWith(')')) {
     value = value.slice(1, -1).trim();
   }
-  return value === 'true';
+  return value;
+}
+
+const ALWAYS_TRUE = new Set(['true', '1 = 1', '1=1', "'true'::boolean", 'true::boolean', "'t'::boolean"]);
+
+/** True for `true`, `(true)`, `1 = 1`, `'true'::boolean` and similar always-true expressions. */
+export function isAlwaysTrue(expression: string | null): boolean {
+  if (expression === null) return false;
+  return ALWAYS_TRUE.has(peel(expression));
+}
+
+const SIGNED_IN_ONLY = new Set([
+  'auth.uid() is not null',
+  '(select auth.uid()) is not null',
+  "auth.role() = 'authenticated'",
+  "(select auth.role()) = 'authenticated'",
+  "auth.jwt() ->> 'role' = 'authenticated'",
+]);
+
+/** True for checks that only ask whether someone is signed in, such as `auth.uid() IS NOT NULL`. */
+export function isSignedInOnly(expression: string | null): boolean {
+  if (expression === null) return false;
+  return SIGNED_IN_ONLY.has(peel(expression));
+}
+
+/** Always true, or only true for "anyone signed in": either way it does not tie a row to a user. */
+function isOpen(expression: string | null): boolean {
+  return isAlwaysTrue(expression) || isSignedInOnly(expression);
 }
 
 /** Supabase's user_metadata is editable by the signed-in user, so it must not decide access. */
@@ -96,6 +123,38 @@ function rolesLabel(roles: string[]): string {
   return roles.includes('PUBLIC') ? 'everyone (no TO clause, so PUBLIC)' : roles.join(', ');
 }
 
+/** Roles that bypass RLS anyway, so a policy for them alone grants nothing extra. */
+const PRIVILEGED_ROLES = new Set(['service_role', 'postgres', 'supabase_admin']);
+
+function onlyPrivileged(roles: string[]): boolean {
+  return roles.length > 0 && roles.every((role) => PRIVILEGED_ROLES.has(role.toLowerCase()));
+}
+
+function rolesCovered(restrictive: string[], permissive: string[]): boolean {
+  if (restrictive.includes('PUBLIC')) return true;
+  return !permissive.includes('PUBLIC') && permissive.every((role) => restrictive.includes(role));
+}
+
+/**
+ * A restrictive policy is ANDed with every permissive one for the same command and roles,
+ * so a restrictive owner check closes an open permissive policy.
+ */
+function narrowedByRestrictive(table: ImportedTable, policy: ImportedPolicy): boolean {
+  return table.policies.some(
+    (other) =>
+      other.mode === 'RESTRICTIVE' &&
+      (other.command === policy.command || other.command === 'ALL') &&
+      rolesCovered(other.roles, policy.roles) &&
+      (other.using !== null || other.withCheck !== null) &&
+      !isOpen(other.using) &&
+      !isOpen(other.withCheck),
+  );
+}
+
+function whoLabel(policy: ImportedPolicy, expression: string | null): string {
+  return isSignedInOnly(expression) ? 'any signed-in user' : rolesLabel(policy.roles);
+}
+
 function policyFindings(table: ImportedTable, policy: ImportedPolicy): Omit<StaticFinding, 'id'>[] {
   const findings: Omit<StaticFinding, 'id'>[] = [];
   const base = {
@@ -104,7 +163,8 @@ function policyFindings(table: ImportedTable, policy: ImportedPolicy): Omit<Stat
     location: policy.location,
     suggestionSql: null,
   };
-  const permissive = policy.mode === 'PERMISSIVE';
+  if (onlyPrivileged(policy.roles)) return findings;
+  const permissive = policy.mode === 'PERMISSIVE' && !narrowedByRestrictive(table, policy);
   const write = WRITE_COMMANDS.has(policy.command);
   let flaggedWrite = false;
 
@@ -121,36 +181,57 @@ function policyFindings(table: ImportedTable, policy: ImportedPolicy): Omit<Stat
     flaggedWrite = write;
   }
 
-  if (permissive && write && policy.command !== 'INSERT') {
-    const openUsing = isAlwaysTrue(policy.using);
-    const openCheck = policy.command !== 'DELETE' && isAlwaysTrue(policy.withCheck);
-    if (openUsing || openCheck) {
-      const verb = policy.command === 'ALL' ? 'read, change and delete' : policy.command === 'DELETE' ? 'delete' : 'change';
+  if (permissive && write && policy.command !== 'INSERT' && !flaggedWrite) {
+    const openUsing = isOpen(policy.using);
+    const openCheck = policy.command !== 'DELETE' && isOpen(policy.withCheck);
+    if (openUsing) {
+      const verb =
+        policy.command === 'ALL' ? 'read, add, change and delete' : policy.command === 'DELETE' ? 'delete' : 'change';
+      const signedIn = isSignedInOnly(policy.using);
       findings.push({
         ...base,
         rule: 'open-write',
         severity: 'high',
-        title: `${policy.command} policy "${policy.name}" allows every row`,
-        risk: `Its ${openUsing ? 'USING' : 'WITH CHECK'} clause is always true, so ${rolesLabel(policy.roles)} can ${verb} other people's rows in ${table.displayName}, as far as table grants allow.`,
-        fix: `Limit the policy to the row's owner, for example USING (owner_column = (select auth.uid())) with a matching WITH CHECK.`,
+        title: signedIn
+          ? `${policy.command} policy "${policy.name}" only checks that someone is signed in`
+          : `${policy.command} policy "${policy.name}" allows every row`,
+        risk: `Its USING clause ${signedIn ? `(${policy.using}) is true for every signed-in user` : 'is always true'}, so ${whoLabel(policy, policy.using)} can ${verb} other people's rows in ${table.displayName}, as far as table grants allow.`,
+        fix: 'Limit the policy to the row\'s owner, for example USING (owner_column = (select auth.uid())) with a matching WITH CHECK.',
+      });
+      flaggedWrite = true;
+    } else if (openCheck) {
+      findings.push({
+        ...base,
+        rule: 'open-write',
+        severity: 'medium',
+        title: `${policy.command} policy "${policy.name}" does not check the new row`,
+        risk: `USING limits which rows can be changed, but WITH CHECK ${isSignedInOnly(policy.withCheck) ? 'only checks that someone is signed in' : 'is always true'}. A user can rewrite their own row with any values, including handing it to another user by changing its owner column.`,
+        fix: 'Repeat the owner condition in WITH CHECK, or leave WITH CHECK out so PostgreSQL reuses the USING condition.',
       });
       flaggedWrite = true;
     }
   }
 
-  if (permissive && (policy.command === 'INSERT' || policy.command === 'ALL') && isAlwaysTrue(policy.withCheck) && !flaggedWrite) {
+  if (permissive && (policy.command === 'INSERT' || policy.command === 'ALL') && isOpen(policy.withCheck) && !flaggedWrite) {
     const ownerColumns = userColumns(table);
+    const storageObjects = table.schema === 'storage' && table.name === 'objects';
+    const who = whoLabel(policy, policy.withCheck);
+    const lead = isSignedInOnly(policy.withCheck)
+      ? `Its WITH CHECK only asks whether someone is signed in, so ${who} can`
+      : `WITH CHECK (true) lets ${who}`;
     findings.push({
       ...base,
       rule: 'open-insert',
-      severity: ownerColumns.length > 0 ? 'high' : 'medium',
+      severity: ownerColumns.length > 0 || storageObjects ? 'high' : 'medium',
       title: `INSERT policy "${policy.name}" accepts any row`,
-      risk:
-        ownerColumns.length > 0
-          ? `WITH CHECK (true) lets ${rolesLabel(policy.roles)} insert rows with any values, so a row can claim to belong to another user through ${ownerColumns.join(', ')}.`
-          : `WITH CHECK (true) lets ${rolesLabel(policy.roles)} insert rows with any values. That can be intended for something like a public form.`,
-      fix:
-        ownerColumns.length > 0
+      risk: storageObjects
+        ? `This lets ${who} upload files to any bucket and any path in Supabase Storage.`
+        : ownerColumns.length > 0
+          ? `${lead} insert rows with any values, so a row can claim to belong to another user through ${ownerColumns.join(', ')}.`
+          : `${lead} insert rows with any values. That can be intended for something like a public form.`,
+      fix: storageObjects
+        ? "Limit uploads to one bucket and the user's own folder, for example WITH CHECK (bucket_id = 'avatars' AND (storage.foldername(name))[1] = (select auth.uid())::text)."
+        : ownerColumns.length > 0
           ? `Check the owner column on insert: WITH CHECK (${ownerColumns[0]} = (select auth.uid())).`
           : 'Keep the inserted columns minimal and add rate limiting outside the database if the table takes anonymous input.',
     });
@@ -168,7 +249,7 @@ function policyFindings(table: ImportedTable, policy: ImportedPolicy): Omit<Stat
     });
   }
 
-  if (permissive && write && !flaggedWrite && policy.roles.includes('PUBLIC')) {
+  if (policy.mode === 'PERMISSIVE' && write && !flaggedWrite && policy.roles.includes('PUBLIC')) {
     findings.push({
       ...base,
       rule: 'public-role-write',
@@ -184,20 +265,29 @@ function policyFindings(table: ImportedTable, policy: ImportedPolicy): Omit<Stat
 }
 
 function tableFindings(table: ImportedTable): Omit<StaticFinding, 'id'>[] {
-  if (!table.definedInFiles) return [];
   const findings: Omit<StaticFinding, 'id'>[] = [];
+  const explicitlyDisabled = table.rls === 'disabled';
+  if (!table.definedInFiles && !explicitlyDisabled) return findings;
   if (table.rls !== 'enabled') {
     const exposed = table.schema === 'public';
+    const policyNote =
+      table.policies.length > 0
+        ? ` Its ${table.policies.length === 1 ? 'policy has' : `${table.policies.length} policies have`} no effect until RLS is on.`
+        : '';
+    const elsewhere = table.definedInFiles ? '' : ' The table itself is defined outside these files.';
     findings.push({
       rule: 'rls-off',
-      severity: exposed ? 'high' : 'medium',
+      severity: exposed && table.definedInFiles ? 'high' : 'medium',
       table: table.displayName,
       policy: null,
       location: table.rlsLocations.at(-1) ?? table.locations[0] ?? null,
-      title: `Row level security is ${table.rls === 'disabled' ? 'disabled' : 'never enabled'} on ${table.displayName}`,
-      risk: exposed
-        ? "Tables in the public schema are reachable through Supabase's API. Without RLS, anyone holding the project's public anon key can read and change every row, as far as table grants allow."
-        : `Without RLS, any role with grants on ${table.displayName} reaches every row. This matters if the ${table.schema} schema is exposed through the API.`,
+      title: `Row level security is ${explicitlyDisabled ? 'disabled' : 'never enabled'} on ${table.displayName}`,
+      risk:
+        (exposed
+          ? "Tables in the public schema are reachable through Supabase's API. Without RLS, anyone holding the project's public anon key can read and change every row, as far as table grants allow."
+          : `Without RLS, any role with grants on ${table.displayName} reaches every row. This matters if the ${table.schema} schema is exposed through the API.`) +
+        policyNote +
+        elsewhere,
       fix: 'Enable row level security, then add policies for each operation the app needs.',
       suggestionSql: `ALTER TABLE ${qualified(table)} ENABLE ROW LEVEL SECURITY;`,
     });
@@ -213,8 +303,51 @@ function tableFindings(table: ImportedTable): Omit<StaticFinding, 'id'>[] {
       fix: 'If only server code (service role) uses this table, document that. Otherwise add the policies the app needs.',
       suggestionSql: null,
     });
+  } else if (table.policies.every((policy) => policy.mode === 'RESTRICTIVE')) {
+    findings.push({
+      rule: 'no-policies',
+      severity: 'low',
+      table: table.displayName,
+      policy: null,
+      location: table.rlsLocations.at(-1) ?? null,
+      title: `${table.displayName} has only restrictive policies`,
+      risk: 'Restrictive policies only narrow access that a permissive policy grants. With no permissive policy, every request is denied.',
+      fix: 'Add a permissive policy for each operation the app needs, and keep the restrictive ones as extra conditions.',
+      suggestionSql: null,
+    });
   }
   return findings;
+}
+
+function viewFindings(view: ImportedView, inventory: ImportedInventory): Omit<StaticFinding, 'id'>[] {
+  if (view.schema !== 'public' || view.securityInvoker) return [];
+  const protectedSources = view.sources.filter((source) =>
+    inventory.tables.some((table) => `${table.schema}.${table.name}` === source && table.rls === 'enabled'),
+  );
+  const kind = view.materialized ? 'Materialized view' : 'View';
+  return [
+    {
+      rule: 'view-bypass',
+      severity: protectedSources.length > 0 ? 'high' : 'medium',
+      table: view.displayName,
+      policy: null,
+      location: view.location,
+      title: `${kind} ${view.displayName} skips row level security`,
+      risk:
+        (view.materialized
+          ? 'A materialized view stores a copy of the rows and never applies the RLS of the tables it reads.'
+          : 'A view runs with its owner\'s rights unless it sets security_invoker, so the RLS of the tables it reads does not apply to the caller.') +
+        (protectedSources.length > 0
+          ? ` It reads ${protectedSources.join(', ')}, which ${protectedSources.length === 1 ? 'has' : 'have'} RLS on, so the API can return rows those policies would hide.`
+          : ' Views in the public schema are reachable through the API.'),
+      fix: view.materialized
+        ? 'Move the materialized view to a schema the API does not expose, or revoke SELECT on it from anon and authenticated.'
+        : 'Create the view WITH (security_invoker = true) on PostgreSQL 15 or later, or move it out of the public schema.',
+      suggestionSql: view.materialized
+        ? `REVOKE SELECT ON ${qualified(view)} FROM anon, authenticated;`
+        : `ALTER VIEW ${qualified(view)} SET (security_invoker = true);`,
+    },
+  ];
 }
 
 function compareText(a: string, b: string): number {
@@ -232,6 +365,7 @@ export function findStaticRisks(inventory: ImportedInventory): StaticFinding[] {
     raw.push(...tableFindings(table));
     for (const policy of table.policies) raw.push(...policyFindings(table, policy));
   }
+  for (const view of inventory.views ?? []) raw.push(...viewFindings(view, inventory));
   raw.sort(
     (a, b) =>
       severityRank(a.severity) - severityRank(b.severity) ||

@@ -107,6 +107,17 @@ export function splitSqlStatements(file: string, source: string): SplitSqlResult
       continue;
     }
 
+    if (!active && char === '\\') {
+      // psql meta-command such as \set or \i: it ends at the newline, not at a semicolon.
+      const commandLine = line;
+      let end = index;
+      while (end < text.length && text[end] !== '\n') end += 1;
+      const command = text.slice(index, Math.min(end, index + 40)).trim();
+      warnings.push(`${file}:${commandLine}: psql meta-command ${command} was skipped`);
+      index = end;
+      continue;
+    }
+
     if (char === '/' && text[index + 1] === '*') {
       const startLine = line;
       index += 2;
