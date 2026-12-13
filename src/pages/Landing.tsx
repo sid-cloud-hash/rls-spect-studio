@@ -3,9 +3,7 @@ import { Link } from 'react-router-dom';
 import { LandingDemo } from '../components/marketing/LandingDemo';
 import { PolicyLattice } from '../components/marketing/PolicyLattice';
 import { Brand } from '../components/ui/Brand';
-import { Button } from '../components/ui/Button';
 import { Icon } from '../components/ui/Icon';
-import { Modal } from '../components/ui/Modal';
 import { Reveal } from '../components/ui/Reveal';
 import { DemoTag } from '../components/ui/StatusPill';
 import { ThemeToggle } from '../components/ui/ThemeToggle';
@@ -19,48 +17,38 @@ const navLinks = [
   { href: '#pricing', label: 'Pricing' },
 ];
 
+/** The committed sample report, published next to the app on the live demo. */
+const SAMPLE_REPORT_HREF = `${import.meta.env.BASE_URL}sample-report/notely-client-report.html`;
+
 const plans = [
   {
-    name: 'Field notes',
-    price: '$0',
-    cadence: 'always',
-    description: 'A complete demo workbench for one developer exploring access intent.',
+    name: 'Self-serve',
+    price: 'Free',
+    cadence: 'open source, runs in your browser',
+    description: 'Everything you need to review the RLS in your own Supabase migrations.',
     features: [
-      'One local demo workspace',
-      'Interactive access matrix',
-      'Simulated run history',
-      'Print-ready demo report',
+      'Import migration files; nothing is uploaded',
+      'Static RLS checks with plain-English fixes',
+      'Client report you can download as HTML',
+      'pgTAP test pack for a local Supabase stack',
     ],
-    cta: 'Enter the demo',
-    featured: false,
+    cta: 'Check your migrations',
+    to: '/app/import',
   },
   {
-    name: 'Studio',
-    price: '$24',
-    cadence: 'per editor / month',
-    description: 'For the solo builder who wants a repeatable RLS review loop.',
+    name: 'Reviewed for you',
+    price: 'Per project',
+    cadence: 'quoted after a first look',
+    description:
+      'For teams who want a person to read their policies, confirm each finding and hand over the fixes.',
     features: [
-      'Everything in Field notes',
-      'Multiple demo projects and suites',
-      'Review queue and evidence notes',
-      'Report export for every run',
+      'Every finding checked by hand',
+      'Fix SQL written against your schema',
+      'pgTAP pack run on a disposable local stack',
+      'The client report, ready for your stakeholders',
     ],
-    cta: 'Choose Studio',
-    featured: true,
-  },
-  {
-    name: 'Practice',
-    price: '$59',
-    cadence: 'per editor / month',
-    description: 'A future team plan for agencies and product studios sharing evidence.',
-    features: [
-      'Everything in Studio',
-      'Shared review notebooks',
-      'Private schema packs',
-      'Exportable run archive',
-    ],
-    cta: 'Choose Practice',
-    featured: false,
+    cta: 'See a sample report',
+    href: SAMPLE_REPORT_HREF,
   },
 ];
 
@@ -112,7 +100,6 @@ const features = [
 export default function Landing() {
   useDocumentTitle('RLS regression workbench');
   const [menuOpen, setMenuOpen] = useState(false);
-  const [planOpen, setPlanOpen] = useState<string | null>(null);
 
   useEffect(() => {
     if (!menuOpen) return;
@@ -184,7 +171,7 @@ export default function Landing() {
           <div className="hero__lattice-lines" aria-hidden="true" />
           <div className="hero__inner">
             <div className="hero__copy">
-              <p className="eyebrow eyebrow--accent">The RLS regression workbench</p>
+              <p className="eyebrow eyebrow--accent">RLS review for Supabase</p>
               <h1 id="hero-title" className="hero__title">
                 Every row has a door.
                 <span>
@@ -192,24 +179,24 @@ export default function Landing() {
                 </span>
               </h1>
               <p className="hero__sub">
-                RLSpect Studio helps Supabase developers define expected row access, run
-                policy regressions against safe demo fixtures, and walk into review with
-                evidence instead of hunches.
+                Drop in your Supabase migration files. RLSpect reads them in your browser, shows
+                which policies let the wrong people read or change rows, and turns that into a
+                plain-English client report and a pgTAP test pack you can run locally.
               </p>
               <div className="hero__actions">
-                <Link className="btn btn--primary btn--lg" to="/app">
-                  Enter the workbench
+                <Link className="btn btn--primary btn--lg" to="/app/import">
+                  Check your migrations
                   <Icon name="arrow-right" size={17} />
                 </Link>
-                <a className="btn btn--secondary btn--lg" href="#demo">
-                  <Icon name="grid" size={16} />
-                  Try the matrix
+                <a className="btn btn--secondary btn--lg" href={SAMPLE_REPORT_HREF}>
+                  <Icon name="file" size={16} />
+                  See a sample report
                 </a>
               </div>
               <div className="hero__meta">
                 <span>
                   <Icon name="lock" size={14} />
-                  Demo-only · no database connected
+                  Runs in your browser · never connects to your database
                 </span>
                 <span className="hero__meta-rule" aria-hidden="true" />
                 <span>
@@ -554,25 +541,24 @@ export default function Landing() {
             <Reveal>
               <div className="section-intro pricing-intro">
                 <div>
-                  <p className="eyebrow eyebrow--accent">Illustrative pricing</p>
+                  <p className="eyebrow eyebrow--accent">Ways to use it</p>
                   <h2 className="section-title serif">
-                    Small surface.
+                    Free to run yourself.
                     <br />
-                    <em>Serious evidence.</em>
+                    <em>Or have it reviewed.</em>
                   </h2>
                 </div>
                 <p className="section-intro__copy">
-                  Nothing is sold. These mock plans only sketch a possible shape for the
-                  product; the workbench is free and complete today.
+                  The tool is free and open source. A hand-checked review uses the same report
+                  and test pack, with a person confirming every finding.
                 </p>
               </div>
             </Reveal>
 
-            <div className="pricing-ledger">
+            <div className="pricing-ledger pricing-ledger--two">
               {plans.map((plan, index) => (
                 <Reveal key={plan.name} delay={index * 70}>
-                  <article className={`price-tier${plan.featured ? ' price-tier--featured' : ''}`}>
-                    {plan.featured ? <span className="price-tier__flag">Fits the demo</span> : null}
+                  <article className={`price-tier${index === 0 ? ' price-tier--featured' : ''}`}>
                     <h3 className="serif">{plan.name}</h3>
                     <div className="price-tier__price">
                       <span>{plan.price}</span>
@@ -587,19 +573,16 @@ export default function Landing() {
                         </li>
                       ))}
                     </ul>
-                    {plan.featured ? (
-                      <Link className="btn btn--primary btn--md" to="/app">
+                    {plan.to ? (
+                      <Link className="btn btn--primary btn--md" to={plan.to}>
                         {plan.cta}
                         <Icon name="arrow-right" size={15} />
                       </Link>
                     ) : (
-                      <Button
-                        variant="secondary"
-                        onClick={() => setPlanOpen(plan.name)}
-                        iconEnd="arrow-up-right"
-                      >
+                      <a className="btn btn--secondary btn--md" href={plan.href}>
                         {plan.cta}
-                      </Button>
+                        <Icon name="arrow-up-right" size={15} />
+                      </a>
                     )}
                   </article>
                 </Reveal>
@@ -608,10 +591,10 @@ export default function Landing() {
 
             <div className="pricing-foot">
               <span>
-                <Icon name="info" size={14} /> No checkout exists. Prices are
-                fictional and never collected.
+                <Icon name="info" size={14} /> No account, no card and no checkout. The app
+                never asks for payment details.
               </span>
-              <span className="mono">v0.1 · local demo</span>
+              <span className="mono">v{__APP_VERSION__}</span>
             </div>
           </div>
         </section>
@@ -627,20 +610,21 @@ export default function Landing() {
                 access review <em>short.</em>
               </h2>
               <p className="closing__copy">
-                37 checks, five identities and two fictional projects are already waiting.
+                Point it at your migrations folder and read the findings in a minute. Or explore
+                the demo workspace first: 37 checks, five identities and two fictional projects.
                 No signup, no database, nothing to install.
               </p>
               <div className="closing__actions">
-                <Link className="btn btn--primary btn--lg" to="/app">
-                  Enter the demo
+                <Link className="btn btn--primary btn--lg" to="/app/import">
+                  Check your migrations
                   <Icon name="arrow-right" size={17} />
                 </Link>
-                <Link className="btn btn--secondary btn--lg" to="/app/docs">
-                  Read the guide
+                <Link className="btn btn--secondary btn--lg" to="/app">
+                  Explore the demo
                 </Link>
               </div>
               <span className="closing__meta">
-                <DemoTag /> Fictional data only · Local-first
+                <Icon name="lock" size={14} /> Files stay in your browser · Local-first
               </span>
             </Reveal>
           </div>
@@ -683,36 +667,12 @@ export default function Landing() {
           </div>
         </div>
         <div className="container site-footer__base">
-          <span>© 2026 RLSpect Studio. A local demonstration.</span>
+          <span>© 2026 RLSpect Studio. Open source, runs in your browser.</span>
           <span>Not affiliated with Supabase. No certification implied.</span>
           <ThemeToggle withLabel />
         </div>
       </footer>
 
-      <Modal
-        open={planOpen !== null}
-        onClose={() => setPlanOpen(null)}
-        title={planOpen ? `${planOpen} is a fictional plan` : 'Demo pricing'}
-        description="RLSpect Studio is a local frontend workbench. There is no checkout, no payment provider and no account to create."
-        footer={
-          <Button variant="primary" onClick={() => setPlanOpen(null)}>
-            Keep exploring
-          </Button>
-        }
-      >
-        <div className="callout">
-          <Icon name="info" size={17} />
-          <div>
-            <strong>Nothing is for sale today.</strong> The Studio and Practice tiers are
-            placeholders to test information architecture. You can use every feature in
-            the free demo workspace.
-          </div>
-        </div>
-        <p className="small text-muted" style={{ marginTop: 14 }}>
-          If billing is added later, it will be a separate, explicit integration. This demo
-          never asks for card details.
-        </p>
-      </Modal>
     </div>
   );
 }
