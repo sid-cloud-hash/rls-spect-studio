@@ -23,7 +23,7 @@ uploads your SQL.
 1. Open the [live demo](https://sid-cloud-hash.github.io/rls-spect-studio/) and choose
    **Enter the workbench**, then **Import migrations** in the sidebar.
 2. Choose **Try a vulnerable sample**, then **Save static inventory**.
-3. The inventory page lists 8 findings (4 high, 1 medium, 3 low), each with where it is in the
+3. The inventory page lists 9 findings (5 high, 1 medium, 3 low), each with where it is in the
    SQL and how to fix it.
 4. Enter a client name and **Download client report** for a standalone HTML report you can print
    to PDF.
@@ -36,24 +36,27 @@ To review your own project, use **Browse files** on the Import migrations page w
 
 | Code | Severity | Mistake |
 | --- | --- | --- |
-| RLS-001 | High (public schema) | A table defined in the migrations never enables RLS |
-| RLS-002 | High | An UPDATE, DELETE or ALL policy whose USING or WITH CHECK is `true` |
-| RLS-003 | High if the table has a column referencing `auth.users`, otherwise Medium | An INSERT policy with `WITH CHECK (true)` |
+| RLS-001 | High (public schema) | A table never enables RLS, or a later migration disables it |
+| RLS-002 | High (Medium if only WITH CHECK is open) | An UPDATE, DELETE or ALL policy that is `true`, or only checks `auth.uid() IS NOT NULL` |
+| RLS-003 | High if the table has an owner column or is `storage.objects`, otherwise Medium | An INSERT policy that accepts any row |
 | RLS-004 | High | A policy that decides access from `user_metadata`, which users can edit |
 | RLS-005 | Low | Every row readable by anonymous visitors (fine for public data) |
-| RLS-006 | Low | RLS enabled with no policies, so the app silently reads nothing |
+| RLS-006 | Low | RLS enabled with no permissive policies, so the app silently reads nothing |
 | RLS-007 | Low | A write policy with no `TO` clause, so it applies to `anon` too |
+| RLS-008 | High if it reads a table with RLS on, otherwise Medium | A view in `public` without `security_invoker`, or a materialized view, which skips RLS |
+
+Policies for `service_role` alone are ignored (that role bypasses RLS), and an open permissive
+policy is not reported when a restrictive policy with an owner check narrows it.
 
 A finding is a reason to review a policy, not proof that data was exposed. Policies changed in the
-Supabase dashboard, grants, storage policies, views and functions are not visible to a static
-read. That is why the next step is the pgTAP pack, which tests real behaviour on a local stack.
+Supabase dashboard, grants and functions are not visible to a static read. That is why the next step is the pgTAP pack, which tests real behaviour on a local stack.
 
 ## How it works
 
 ```mermaid
 flowchart LR
   A[Migration .sql files] -->|parsed as text in the browser| B[Policy inventory]
-  B --> C[Static findings<br/>RLS-001 to RLS-007]
+  B --> C[Static findings<br/>RLS-001 to RLS-008]
   C --> D[Client report<br/>HTML / PDF]
   B --> E[Expected-access checks]
   E --> F[pgTAP test pack]
@@ -68,7 +71,7 @@ the verification gates.
 
 | Capability | What is real | What is not |
 | --- | --- | --- |
-| Static findings and client report | Rules RLS-001 to RLS-007 run on the parsed inventory; the client report is a standalone HTML file built in the browser | Findings are review prompts, not proof of exposure; dashboard-made policies are invisible |
+| Static findings and client report | Rules RLS-001 to RLS-008 run on the parsed inventory; the client report is a standalone HTML file built in the browser | Findings are review prompts, not proof of exposure; dashboard-made policies are invisible |
 | Expected-access authoring | Projects, suites, tables and checks are stored locally | No database or auth schema is read |
 | Static SQL import | Migration files are tokenised and parsed in the browser | No SQL is executed; no database is contacted |
 | Policy inventory | Tables, RLS state, policies, policies events and warnings are derived statically | The inventory can be incomplete for unsupported statements |

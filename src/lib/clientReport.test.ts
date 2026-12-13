@@ -21,10 +21,10 @@ describe('client report', () => {
 
   it('reports every deliberate mistake in the fictional schema', () => {
     const html = buildSampleReport(sampleFiles());
-    for (const code of ['RLS-001', 'RLS-002', 'RLS-003', 'RLS-004', 'RLS-005', 'RLS-006', 'RLS-007']) {
+    for (const code of ['RLS-001', 'RLS-002', 'RLS-003', 'RLS-004', 'RLS-005', 'RLS-006', 'RLS-007', 'RLS-008']) {
       expect(html).toContain(code);
     }
-    expect(html).toContain('4</strong><span>High');
+    expect(html).toContain('5</strong><span>High');
     expect(html).not.toMatch(/\bsecure\b|\bcertified\b/i);
   });
 
