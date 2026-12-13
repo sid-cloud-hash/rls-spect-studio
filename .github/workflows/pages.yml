@@ -1,0 +1,69 @@
+name: Live demo (GitHub Pages)
+
+# Publishes the static demo to https://<owner>.github.io/<repo>/ after every push to main.
+# One-time setup: Settings > Pages > Build and deployment > Source: "GitHub Actions".
+# See docs/LIVE_DEMO.md.
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  build:
+    name: Build demo
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Set up Node
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+
+      - name: Install from lockfile
+        run: npm ci
+
+      - name: Build for the repository sub-path
+        env:
+          RLSPECT_BASE: /${{ github.event.repository.name }}/
+        run: npm run build
+
+      # GitHub Pages has no SPA rewrites: serve the app for deep links such as /app/import.
+      - name: Add SPA fallback and sample report
+        run: |
+          cp dist/index.html dist/404.html
+          mkdir -p dist/sample-report
+          cp docs/sample-report/notely-client-report.html dist/sample-report/
+          touch dist/.nojekyll
+
+      - name: Upload Pages artifact
+        uses: actions/upload-pages-artifact@v4
+        with:
+          path: dist/
+
+  deploy:
+    name: Deploy to GitHub Pages
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Deploy
+        id: deployment
+        uses: actions/deploy-pages@v4

@@ -12,6 +12,8 @@ import { formatBytes, formatDateTime, pluralize } from '../lib/format';
 import { SQL_IMPORT_LIMITS, parseMigrationFiles } from '../lib/sqlImport';
 import { useDocumentTitle } from '../lib/useDocumentTitle';
 import type { MigrationFileInput, ParseMigrationResult } from '../lib/types';
+import notelySchemaSql from '../../examples/vulnerable-demo/migrations/20261201090000_notely_schema.sql?raw';
+import notelyPoliciesSql from '../../examples/vulnerable-demo/migrations/20261201091000_notely_policies.sql?raw';
 
 const EXAMPLE_SCHEMA_SQL = `-- Example only: fictional commerce schema.
 CREATE TABLE public.orders (
@@ -59,6 +61,14 @@ function buildExampleFiles(): File[] {
   return [
     new File([EXAMPLE_SCHEMA_SQL], '001_orders_schema.sql', { type: 'text/plain' }),
     new File([EXAMPLE_POLICIES_SQL], '002_orders_policies.sql', { type: 'text/plain' }),
+  ];
+}
+
+/** The fictional, deliberately vulnerable schema behind the sample client report. */
+function buildVulnerableExampleFiles(): File[] {
+  return [
+    new File([notelySchemaSql], '20261201090000_notely_schema.sql', { type: 'text/plain' }),
+    new File([notelyPoliciesSql], '20261201091000_notely_policies.sql', { type: 'text/plain' }),
   ];
 }
 
@@ -174,6 +184,14 @@ export function ImportMigrations() {
     void analyse(files);
   };
 
+  const loadVulnerableExample = () => {
+    const files = buildVulnerableExampleFiles();
+    setSelected(files);
+    setSelectionErrors([]);
+    setName('Notely sample (deliberately vulnerable)');
+    void analyse(files);
+  };
+
   const save = () => {
     if (!result?.inventory) return;
     const fallback = selected[0]?.name.replace(/\.sql$/i, '') ?? 'policy set';
@@ -216,6 +234,9 @@ export function ImportMigrations() {
             </Link>
             <Button variant="secondary" icon="spark" onClick={loadExample}>
               Use example files
+            </Button>
+            <Button variant="secondary" icon="alert" onClick={loadVulnerableExample}>
+              Try a vulnerable sample
             </Button>
           </>
         }

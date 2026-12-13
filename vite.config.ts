@@ -37,6 +37,8 @@ function contentSecurityPolicy(): Plugin {
 }
 
 export default defineConfig({
+  // GitHub Pages serves the demo from /<repo>/; local builds and tests keep '/'.
+  base: process.env.RLSPECT_BASE ?? '/',
   plugins: [react(), contentSecurityPolicy()],
   test: {
     environment: 'node',

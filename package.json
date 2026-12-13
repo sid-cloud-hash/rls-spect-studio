@@ -1,9 +1,9 @@
 {
   "name": "rls-spect-studio",
   "private": true,
-  "version": "1.0.0",
+  "version": "1.1.0",
   "type": "module",
-  "description": "RLSpect Studio — a local-first RLS regression test workbench demo.",
+  "description": "RLSpect Studio \u2014 a local-first RLS regression test workbench demo.",
   "license": "MIT",
   "engines": {
     "node": ">=22"
@@ -16,6 +16,7 @@
     "test": "vitest run",
     "test:audit-summary": "node --test scripts/dependency-audit-summary.test.mjs",
     "test:e2e:generate": "vite-node scripts/generate-pgtap-e2e.mts",
+    "report:sample": "vite-node scripts/generate-sample-report.mts",
     "lint": "eslint .",
     "test:coverage": "vitest run --coverage",
     "test:e2e": "playwright test"

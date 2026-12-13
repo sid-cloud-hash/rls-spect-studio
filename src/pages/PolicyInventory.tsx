@@ -6,6 +6,7 @@ import { Icon } from '../components/ui/Icon';
 import { EmptyState } from '../components/ui/EmptyState';
 import { Modal } from '../components/ui/Modal';
 import { StaticTag } from '../components/ui/StatusPill';
+import { ClientReportPanel } from '../components/workspace/ClientReportPanel';
 import { PolicyCoverage, RlsBadge } from '../components/workspace/PolicyCoverage';
 import { useDemo } from '../state/DemoStore';
 import { useToast } from '../state/ToastProvider';
@@ -322,6 +323,8 @@ export function PolicyInventory() {
           <small>of {inventory.stats.totalStatements} statements</small>
         </div>
       </div>
+
+      <ClientReportPanel inventory={inventory} projectName={project.name} />
 
       {inventory.warnings.length > 0 ? (
         <section className="panel inventory-warnings-panel" aria-labelledby="inventory-warnings-heading">

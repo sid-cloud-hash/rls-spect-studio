@@ -6,8 +6,20 @@ All notable changes to this project are documented in this file. The format is b
 
 ## [Unreleased]
 
+## [1.1.0] - 2026-12-13
+
 ### Added
 
+- Static review rules RLS-001 to RLS-007 on imported migrations: RLS never enabled, always-true
+  write policies, inserts that accept any owner, admin checks on `user_metadata`, anonymous
+  read-all, RLS with no policies, and write policies without a `TO` clause.
+- Client report: the policy inventory page lists findings by severity and downloads a
+  standalone HTML report (scope, findings with plain-English fixes, tables reviewed, limits).
+- Notely, a fictional, deliberately vulnerable schema in `examples/vulnerable-demo`, loadable
+  with **Try a vulnerable sample**, and the committed sample report built from it
+  (`npm run report:sample`; a test fails on drift).
+- Live demo on GitHub Pages (`.github/workflows/pages.yml`, `docs/LIVE_DEMO.md`); builds accept a
+  sub-path through `RLSPECT_BASE`.
 - Runtime preflight in generated pgTAP packs: before any fixture, the file aborts when the
   table is missing, has RLS disabled, `authenticated` can bypass RLS or effectively owns the
   table without `FORCE`, a user-defined trigger or rewrite rule could mask results, or INSERT,
@@ -21,6 +33,10 @@ All notable changes to this project are documented in this file. The format is b
 - Product discovery, threat model and quality baseline documents in `docs/`.
 
 ### Changed
+
+- Releases can be published from the GitHub website; the release workflow attaches the build
+  zip and the sample report to an existing release (`docs/RELEASING.md`).
+- README opens with the problem, the live demo, the sample report and the checks.
 
 - Matrix actions stay scoped to the selected suite or project.
 - Resetting the demo keeps the "Remember demo changes" choice.

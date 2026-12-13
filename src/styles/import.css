@@ -1007,3 +1007,90 @@
     min-width: 0;
   }
 }
+
+/* Static findings and client report (PolicyInventory) */
+.client-report__counts {
+  display: flex;
+  gap: 10px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.client-report__count {
+  display: grid;
+  min-width: 72px;
+  padding: 8px 12px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  text-align: center;
+}
+
+.client-report__count strong {
+  font-size: 1.5rem;
+  line-height: 1.1;
+}
+
+.client-report__count span {
+  font-size: 0.7rem;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--text-3);
+}
+
+.client-report__count--high strong,
+.client-report__sev--high {
+  color: var(--fail);
+}
+
+.client-report__count--medium strong,
+.client-report__sev--medium {
+  color: var(--review);
+}
+
+.client-report__count--low strong,
+.client-report__sev--low {
+  color: var(--violet);
+}
+
+.client-report__list {
+  display: grid;
+  gap: 10px;
+  margin: 16px 0;
+  padding: 0;
+  list-style: none;
+}
+
+.client-report__list li {
+  display: grid;
+  grid-template-columns: 72px 1fr;
+  gap: 12px;
+  align-items: start;
+}
+
+.client-report__sev {
+  font-size: 0.7rem;
+  font-weight: 700;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  padding-top: 2px;
+}
+
+.client-report__title {
+  margin: 0 0 2px;
+  font-weight: 600;
+}
+
+.client-report__form {
+  display: grid;
+  grid-template-columns: 1fr 1fr auto;
+  gap: 12px;
+  align-items: end;
+  margin-top: 12px;
+}
+
+@media (max-width: 720px) {
+  .client-report__form {
+    grid-template-columns: 1fr;
+  }
+}

@@ -38,10 +38,13 @@ export function AppRoutes({ workspace = lazyWorkspace }: { workspace?: ReactNode
   );
 }
 
+/** Vite's base URL without its trailing slash, e.g. '/rls-spect-studio' on GitHub Pages. */
+const ROUTER_BASENAME = import.meta.env.BASE_URL.replace(/\/$/, '');
+
 export default function App() {
   return (
     <ErrorBoundary>
-      <BrowserRouter>
+      <BrowserRouter basename={ROUTER_BASENAME || '/'}>
         <ToastProvider>
           <DemoProvider>
             <AppRoutes />

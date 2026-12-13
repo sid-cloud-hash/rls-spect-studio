@@ -14,6 +14,7 @@ only against a disposable local Supabase stack.
 | `src/lib/sqlImport.ts` | Static parser: tables, RLS enable/force, policies → inventory + warnings |
 | `src/lib/engine.ts`, `classify.ts` | Seeded deterministic demo simulation and outcome classification |
 | `src/lib/insights.ts` | Deterministic advisory observations |
+| `src/lib/staticFindings.ts`, `clientReport.ts`, `sampleReport.ts` | Static RLS rules RLS-001..007 and the client report; sample in `docs/sample-report/` from `examples/vulnerable-demo/` (`npm run report:sample`, drift-tested) |
 | `src/lib/pgtap.ts` | pgTAP pack + README generator (pure, deterministic, hashed) |
 | `src/lib/evidence/` | TAP / pg_prove / JSON evidence parsing, matching, run classification |
 | `src/lib/report.ts`, `verifiedReport.ts` | Demo report and verified-evidence report/export (HTML-escaped) |
@@ -21,6 +22,7 @@ only against a disposable local Supabase stack.
 | `src/lib/e2e/harness.ts`, `scripts/generate-pgtap-e2e.mts` | Generates the committed pack in `supabase/tests/` |
 | `src/state/DemoStore.tsx` | Single React context store; persists to `localStorage` key `rls-spect-studio:v1` |
 | `src/pages/`, `src/components/{ui,workspace,marketing}/` | Routes (see `src/App.tsx`) and UI |
+| `.github/workflows/pages.yml`, `release.yml` | Live demo on GitHub Pages (`RLSPECT_BASE` sub-path build) and release assets; see `docs/LIVE_DEMO.md`, `docs/RELEASING.md` |
 | `src/data/fixtures.ts` | Demo fixtures and identities |
 | `supabase/migrations/`, `supabase/tests/` | Harness schema (`public.tasks`) and generated pgTAP test |
 | `docs/` | Contracts: `SQL_IMPORT.md`, `PGTAP_EXPORT.md`, `VERIFIED_EVIDENCE.md`, `PGTAP_INTEGRATION_TESTING.md` |
@@ -38,6 +40,7 @@ npm run test:coverage       # Vitest + v8 coverage; thresholds on src/lib/** in 
 npm run build               # tsc --noEmit && vite build
 npm run test:e2e            # Playwright (Chromium) against the built app on :4173
 npm run test:e2e:generate   # regenerate supabase/tests pack; commit the result
+npm run report:sample       # regenerate docs/sample-report; commit the result
 supabase start && supabase db reset && supabase test db   # pgTAP E2E (needs Docker + Supabase CLI 3.1.0)
 ```
 
