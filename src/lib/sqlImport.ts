@@ -11,6 +11,7 @@ import type {
   ImportedStatement,
   ImportedStatementStatus,
   ImportedTable,
+  ImportedView,
   MigrationFileInput,
   ParseMigrationResult,
   PolicySuggestion,
@@ -21,7 +22,7 @@ export const SQL_IMPORT_LIMITS = {
   maxFiles: 20,
   maxFileBytes: 512 * 1024,
   maxTotalBytes: 2 * 1024 * 1024,
-  maxStatements: 2000,
+  maxStatements: 5000,
   maxExpressionChars: 2000,
 } as const;
 
@@ -163,7 +164,19 @@ function readForeignKey(
   const qualified = readQualifiedName(tokens, columnIndex + 1);
   if (!qualified) return null;
   const referenced = readIdentifierList(tokens, qualified.next);
-  if (!referenced) return null;
+  if (!referenced) {
+    // `REFERENCES auth.users` with no column list targets the primary key.
+    const isAuthUsers = qualified.schema === 'auth' && qualified.name === 'users';
+    return {
+      foreignKey: {
+        columns,
+        referencedSchema: qualified.schema,
+        referencedTable: qualified.name,
+        referencedColumns: isAuthUsers ? ['id'] : [],
+      },
+      next: qualified.next,
+    };
+  }
   return {
     foreignKey: {
       columns,
@@ -420,6 +433,7 @@ export function parseMigrationFiles(files: MigrationFileInput[]): ParseMigration
   // shortcut: lookups use only this schema, not PostgreSQL's per-schema search; a miss surfaces as an incomplete-migration warning.
   let searchSchema = 'public';
   const statements: ImportedStatement[] = [];
+  const views = new Map<string, ImportedView>();
 
   const ensureTable = (schema: string, name: string, location: SourceLocation): MutableTable => {
     const key = tableKey(schema, name);
@@ -461,6 +475,104 @@ export function parseMigrationFiles(files: MigrationFileInput[]): ParseMigration
       );
     }
   };
+
+
+  /** Reads `security_invoker` from a `(name = value, ...)` option list. */
+  const readSecurityInvoker = (tokens: SqlToken[], openIndex: number): boolean | null => {
+    if (!isPunct(tokens[openIndex], '(')) return null;
+    const close = findClosingParen(tokens, openIndex);
+    if (close === -1) return null;
+    for (let index = openIndex + 1; index < close; index += 1) {
+      if (!isWord(tokens[index], 'SECURITY_INVOKER')) continue;
+      let valueIndex = index + 1;
+      if (isPunct(tokens[valueIndex], '=')) valueIndex += 1;
+      const value = tokens[valueIndex];
+      if (!value || isPunct(value, ',') || isPunct(value, ')')) return true;
+      const text = value.value.toLowerCase().replace(/'/g, '');
+      return ['true', 'on', '1', 'yes'].includes(text);
+    }
+    return null;
+  };
+
+  const parseCreateView = (statement: SqlStatement, tokens: SqlToken[], index: number, materialized: boolean) => {
+    let cursor = index;
+    if (isWord(tokens[cursor], 'IF') && isWord(tokens[cursor + 1], 'NOT') && isWord(tokens[cursor + 2], 'EXISTS')) {
+      cursor += 3;
+    }
+    const qualified = readQualifiedName(tokens, cursor, searchSchema);
+    if (!qualified) {
+      record(statement, 'CREATE VIEW', 'warning', 'Could not read the view name.');
+      return;
+    }
+    cursor = qualified.next;
+    if (isPunct(tokens[cursor], '(')) {
+      const close = findClosingParen(tokens, cursor);
+      cursor = close === -1 ? cursor : close + 1;
+    }
+    let securityInvoker = false;
+    if (isWord(tokens[cursor], 'WITH')) {
+      securityInvoker = readSecurityInvoker(tokens, cursor + 1) ?? false;
+    }
+    const sources: string[] = [];
+    for (let position = cursor; position < tokens.length; position += 1) {
+      if (!isWord(tokens[position], 'FROM') && !isWord(tokens[position], 'JOIN')) continue;
+      let start = position + 1;
+      if (isWord(tokens[start], 'ONLY') || isWord(tokens[start], 'LATERAL')) start += 1;
+      const source = readQualifiedName(tokens, start, searchSchema);
+      if (source) {
+        const key = `${source.schema}.${source.name}`;
+        if (!sources.includes(key)) sources.push(key);
+      }
+    }
+    const key = tableKey(qualified.schema, qualified.name);
+    views.set(key, {
+      schema: qualified.schema,
+      name: qualified.name,
+      displayName: displayNameFor(qualified.schema, qualified.name),
+      materialized,
+      securityInvoker: materialized ? false : securityInvoker,
+      sources,
+      location: locationOf(statement),
+    });
+    record(
+      statement,
+      materialized ? 'CREATE MATERIALIZED VIEW' : 'CREATE VIEW',
+      'parsed',
+      `View ${displayNameFor(qualified.schema, qualified.name)}${securityInvoker && !materialized ? ' (security_invoker)' : ''}.`,
+    );
+  };
+
+  const parseAlterView = (statement: SqlStatement, tokens: SqlToken[]) => {
+    let cursor = 2;
+    if (isWord(tokens[cursor], 'IF') && isWord(tokens[cursor + 1], 'EXISTS')) cursor += 2;
+    const qualified = readQualifiedName(tokens, cursor, searchSchema);
+    const view = qualified ? views.get(tableKey(qualified.schema, qualified.name)) : undefined;
+    if (qualified && view && isWord(tokens[qualified.next], 'SET')) {
+      const value = readSecurityInvoker(tokens, qualified.next + 1);
+      if (value !== null && !view.materialized) view.securityInvoker = value;
+    }
+    record(statement, 'ALTER VIEW', 'parsed', 'View change (only security_invoker is modelled).');
+  };
+
+  const NOT_RLS_RELEVANT = [
+    ['GRANT'],
+    ['REVOKE'],
+    ['COMMENT'],
+    ['CREATE', 'INDEX'],
+    ['CREATE', 'UNIQUE'],
+    ['CREATE', 'EXTENSION'],
+    ['CREATE', 'SEQUENCE'],
+    ['CREATE', 'TYPE'],
+    ['CREATE', 'SCHEMA'],
+    ['CREATE', 'DOMAIN'],
+    ['ALTER', 'SEQUENCE'],
+    ['ALTER', 'DEFAULT'],
+    ['ALTER', 'TYPE'],
+    ['ALTER', 'SCHEMA'],
+    ['DROP', 'INDEX'],
+    ['DROP', 'TYPE'],
+    ['DROP', 'SEQUENCE'],
+  ];
 
   const parseCreateTable = (statement: SqlStatement, tokens: SqlToken[]) => {
     let index = 1;
@@ -1236,7 +1348,51 @@ export function parseMigrationFiles(files: MigrationFileInput[]): ParseMigration
       const firstWord = first.value.toUpperCase();
       const secondWord = second?.kind === 'word' ? second.value.toUpperCase() : '';
 
-      if (firstWord === 'CREATE' && secondWord === 'TABLE') {
+      const createWords = tokens
+        .slice(1, 6)
+        .map((token) => (token.kind === 'word' ? token.value.toUpperCase() : ''));
+      let viewIndex = -1;
+      let materializedView = false;
+      if (firstWord === 'CREATE') {
+        let position = 0;
+        if (createWords[0] === 'OR' && createWords[1] === 'REPLACE') position = 2;
+        while (['TEMP', 'TEMPORARY', 'RECURSIVE'].includes(createWords[position] ?? '')) position += 1;
+        if (createWords[position] === 'VIEW') viewIndex = position + 2;
+        if (createWords[position] === 'MATERIALIZED' && createWords[position + 1] === 'VIEW') {
+          viewIndex = position + 3;
+          materializedView = true;
+        }
+      }
+
+      if (viewIndex !== -1) {
+        parseCreateView(statement, tokens, viewIndex, materializedView);
+      } else if (firstWord === 'ALTER' && secondWord === 'VIEW') {
+        parseAlterView(statement, tokens);
+      } else if (firstWord === 'DROP' && (secondWord === 'VIEW' || secondWord === 'MATERIALIZED')) {
+        let cursor = secondWord === 'VIEW' ? 2 : 3;
+        if (isWord(tokens[cursor], 'IF') && isWord(tokens[cursor + 1], 'EXISTS')) cursor += 2;
+        while (cursor < tokens.length) {
+          const name = readQualifiedName(tokens, cursor, searchSchema);
+          if (!name) break;
+          views.delete(tableKey(name.schema, name.name));
+          if (!isPunct(tokens[name.next], ',')) break;
+          cursor = name.next + 1;
+        }
+        record(statement, 'DROP VIEW', 'parsed', 'View dropped.');
+      } else if (
+        NOT_RLS_RELEVANT.some((words) =>
+          words.length === 1 ? firstWord === words[0] : firstWord === words[0] && secondWord === words[1],
+        )
+      ) {
+        record(
+          statement,
+          firstWord === 'GRANT' || firstWord === 'REVOKE' || firstWord === 'COMMENT'
+            ? firstWord
+            : [firstWord, secondWord].filter(Boolean).join(' '),
+          'parsed',
+          'Not a row level security statement (skipped).',
+        );
+      } else if (firstWord === 'CREATE' && secondWord === 'TABLE') {
         parseCreateTable(statement, tokens);
       } else if (firstWord === 'CREATE' && secondWord === 'POLICY') {
         parseCreatePolicy(statement, tokens);
@@ -1255,9 +1411,13 @@ export function parseMigrationFiles(files: MigrationFileInput[]): ParseMigration
       } else if (['BEGIN', 'COMMIT', 'ROLLBACK'].includes(firstWord)) {
         record(statement, firstWord, 'parsed', 'Transaction control (not analysed).');
       } else {
+        const label =
+          firstWord === 'CREATE' && createWords[0] === 'OR' && createWords[1] === 'REPLACE'
+            ? ['CREATE OR REPLACE', createWords[2]].filter(Boolean).join(' ')
+            : [firstWord, secondWord].filter(Boolean).join(' ');
         record(
           statement,
-          [firstWord, secondWord].filter(Boolean).join(' '),
+          label,
           'unsupported',
           'Not a supported table/RLS/policy statement; no state was inferred.',
         );
@@ -1302,6 +1462,7 @@ export function parseMigrationFiles(files: MigrationFileInput[]): ParseMigration
       statements: fileStatements.length,
     })),
     tables: inventoryTables,
+    views: Array.from(views.values()).sort((a, b) => a.displayName.localeCompare(b.displayName)),
     policyEvents,
     statements,
     warnings,

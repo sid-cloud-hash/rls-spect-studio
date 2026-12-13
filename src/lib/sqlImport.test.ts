@@ -396,7 +396,9 @@ describe('migration inventory', () => {
     );
 
     const statuses = inventory.statements.map((statement) => statement.status);
-    expect(statuses.filter((status) => status === 'unsupported').length).toBeGreaterThanOrEqual(3);
+    expect(statuses.filter((status) => status === 'unsupported')).toHaveLength(1);
+    expect(inventory.statements[0]).toMatchObject({ kind: 'CREATE INDEX', status: 'parsed' });
+    expect(inventory.statements[1]).toMatchObject({ kind: 'GRANT', status: 'parsed' });
     expect(statuses).toContain('warning');
     expect(inventory.tables.some((table) => table.name === 'broken')).toBe(false);
     expect(inventory.tables.some((table) => table.name === 'orders')).toBe(true);
@@ -607,3 +609,30 @@ describe('migration inventory', () => {
   });
 });
 
+
+describe('migration inventory: dump-style files', () => {
+  it('skips psql meta-commands without swallowing the next statement', () => {
+    const inventory = parse('\\set ON_ERROR_STOP on\ncreate table public.a (id uuid primary key);');
+    expect(inventory.tables.map((table) => table.name)).toEqual(['a']);
+    expect(inventory.warnings.join(' ')).toContain('psql meta-command \\set ON_ERROR_STOP on was skipped');
+  });
+
+  it('labels CREATE OR REPLACE statements by what they create', () => {
+    const inventory = parse(
+      'create or replace function public.f() returns int language sql as $$ select 1 $$;',
+    );
+    expect(inventory.statements[0]).toMatchObject({ kind: 'CREATE OR REPLACE FUNCTION', status: 'unsupported' });
+  });
+
+  it('counts grants and comments as parsed, not as needing review', () => {
+    const inventory = parse(
+      [
+        'create table public.a (id uuid primary key);',
+        'grant all on table public.a to anon, authenticated, service_role;',
+        "comment on table public.a is 'A table';",
+        'alter default privileges in schema public grant all on tables to anon;',
+      ].join('\n'),
+    );
+    expect(inventory.stats.needsReview).toBe(0);
+  });
+});

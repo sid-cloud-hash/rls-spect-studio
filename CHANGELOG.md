@@ -6,6 +6,12 @@ All notable changes to this project are documented in this file. The format is b
 
 ## [Unreleased]
 
+### Added
+
+- RLS-008: views in `public` without `security_invoker`, and materialized views, are reported because they skip row level security. The Notely sample now includes one.
+- Write policies that only check `auth.uid() IS NOT NULL` or `auth.role() = 'authenticated'` are reported like `true`, since any signed-in user passes them.
+- Open uploads to `storage.objects` are High; tables with only restrictive policies are reported (RLS-006).
+
 ### Changed
 
 - Generated pgTAP packs set `standard_conforming_strings` on right after `begin;`, so quoted
@@ -16,6 +22,12 @@ All notable changes to this project are documented in this file. The format is b
 
 ### Fixed
 
+- `REFERENCES auth.users` without a column list is now read as a foreign key to `auth.users (id)`, so owner columns are found and generated pgTAP fixtures insert valid users.
+- Policies for `service_role` alone are no longer reported as open.
+- An open permissive policy narrowed by a restrictive owner check is no longer reported.
+- `ALTER TABLE ... DISABLE ROW LEVEL SECURITY` is reported even when the table is defined outside the imported files, and RLS-001 says when existing policies have no effect.
+- An UPDATE policy with an owner check in USING but `WITH CHECK (true)` is now Medium with an accurate explanation.
+- `supabase db dump` files: grants, comments, indexes and similar statements no longer count as needing review, the statement limit is 5000, psql meta-commands no longer swallow the next statement, and `CREATE OR REPLACE` statements are labelled correctly.
 - Saved data stays inside the browser's storage quota: the evidence history keeps the newest
   50 records, imported version strings are shortened, and only the newest three backups of
   damaged saved data are kept.

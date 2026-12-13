@@ -55,14 +55,14 @@
   <dl class="meta">
     <div><dt>Prepared by</dt><dd>RLSpect Studio</dd></div>
     <div><dt>Date</dt><dd>2026-12-13</dd></div>
-    <div><dt>Files reviewed</dt><dd>2 files, 20 statements</dd></div>
+    <div><dt>Files reviewed</dt><dd>2 files, 21 statements</dd></div>
   </dl>
   <p class="note">Sample report. Notely is a fictional notes app whose schema was written with deliberate mistakes; the files are in examples/vulnerable-demo in the RLSpect Studio repository.</p>
 
   <h2>Summary</h2>
-  <p>8 findings across 6 tables: 4 high, 1 medium, 3 low.</p>
+  <p>9 findings across 6 tables: 5 high, 1 medium, 3 low.</p>
   <div class="counts">
-    <div class="count count--high"><strong>4</strong><span>High</span></div>
+    <div class="count count--high"><strong>5</strong><span>High</span></div>
     <div class="count count--medium"><strong>1</strong><span>Medium</span></div>
     <div class="count count--low"><strong>3</strong><span>Low</span></div>
   </div>
@@ -70,12 +70,13 @@
   <ol><li><strong>F-01</strong> Row level security is never enabled on invoices</li>
 <li><strong>F-02</strong> UPDATE policy &quot;Anyone signed in can edit notes&quot; allows every row</li>
 <li><strong>F-03</strong> INSERT policy &quot;Signed-in users add notes&quot; accepts any row</li>
-<li><strong>F-04</strong> Policy &quot;Admins manage members&quot; trusts user_metadata</li></ol>
+<li><strong>F-04</strong> View recent_notes skips row level security</li>
+<li><strong>F-05</strong> Policy &quot;Admins manage members&quot; trusts user_metadata</li></ol>
 
   <h2>Scope and method</h2>
   <p>The review read these SQL files as text with RLSpect Studio, in the order given:</p>
   <ul><li class="mono">20261201090000_notely_schema.sql (6 statements)</li>
-<li class="mono">20261201091000_notely_policies.sql (14 statements)</li></ul>
+<li class="mono">20261201091000_notely_policies.sql (15 statements)</li></ul>
   <p>No database was contacted, no SQL was executed and no credentials were used. Each table's row level security state and every policy were rebuilt from the files, then checked against the rules listed under each finding (codes RLS-001 to RLS-007).</p>
 
   <section>
@@ -134,7 +135,24 @@
 <article class="finding finding--high">
   <header>
     <span class="sev sev--high">High</span>
-    <span class="code">F-04 · RLS-004</span>
+    <span class="code">F-04 · RLS-008</span>
+  </header>
+  <h3>View recent_notes skips row level security</h3>
+  <dl class="facts">
+    <div><dt>Table</dt><dd class="mono">recent_notes</dd></div>
+    <div><dt>Policy</dt><dd>—</dd></div>
+    <div><dt>Where</dt><dd class="mono">20261201091000_notely_policies.sql, line 50</dd></div>
+  </dl>
+  <p class="label">Why it matters</p>
+  <p>A view runs with its owner&#39;s rights unless it sets security_invoker, so the RLS of the tables it reads does not apply to the caller. It reads public.notes, public.profiles, which have RLS on, so the API can return rows those policies would hide.</p>
+  <p class="label">How to fix</p>
+  <p>Create the view WITH (security_invoker = true) on PostgreSQL 15 or later, or move it out of the public schema.</p>
+  <p class="label">Suggested SQL (review before running)</p><pre>ALTER VIEW &quot;public&quot;.&quot;recent_notes&quot; SET (security_invoker = true);</pre>
+</article>
+<article class="finding finding--high">
+  <header>
+    <span class="sev sev--high">High</span>
+    <span class="code">F-05 · RLS-004</span>
   </header>
   <h3>Policy &quot;Admins manage members&quot; trusts user_metadata</h3>
   <dl class="facts">
@@ -154,7 +172,7 @@
   <article class="finding finding--medium">
   <header>
     <span class="sev sev--medium">Medium</span>
-    <span class="code">F-05 · RLS-003</span>
+    <span class="code">F-06 · RLS-003</span>
   </header>
   <h3>INSERT policy &quot;Anyone can send feedback&quot; accepts any row</h3>
   <dl class="facts">
@@ -174,7 +192,7 @@
   <article class="finding finding--low">
   <header>
     <span class="sev sev--low">Low</span>
-    <span class="code">F-06 · RLS-006</span>
+    <span class="code">F-07 · RLS-006</span>
   </header>
   <h3>audit_events has RLS on but no policies</h3>
   <dl class="facts">
@@ -191,7 +209,7 @@
 <article class="finding finding--low">
   <header>
     <span class="sev sev--low">Low</span>
-    <span class="code">F-07 · RLS-007</span>
+    <span class="code">F-08 · RLS-007</span>
   </header>
   <h3>Write policy &quot;Owners delete notes&quot; has no TO clause</h3>
   <dl class="facts">
@@ -208,7 +226,7 @@
 <article class="finding finding--low">
   <header>
     <span class="sev sev--low">Low</span>
-    <span class="code">F-08 · RLS-005</span>
+    <span class="code">F-09 · RLS-005</span>
   </header>
   <h3>Every row of profiles is readable without signing in</h3>
   <dl class="facts">
