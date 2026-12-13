@@ -166,27 +166,40 @@ scenario builder:
 
 There is no string matching against policy expressions to label anything "vulnerable".
 
-## Static findings (RLS-001 to RLS-007)
+## Static findings (RLS-001 to RLS-008)
 
 `src/lib/staticFindings.ts` runs pure, deterministic rules over the parsed inventory. Findings
 are review prompts, never verdicts, and use only declared state:
 
 | Code | Rule | Severity |
 | --- | --- | --- |
-| RLS-001 | Table defined in the files whose last RLS state is not `enabled` | High in `public`, otherwise Medium |
-| RLS-002 | Permissive UPDATE/DELETE/ALL policy with `USING (true)`, or UPDATE/ALL with `WITH CHECK (true)` | High |
-| RLS-003 | Permissive INSERT/ALL policy with `WITH CHECK (true)` not already reported | High when a column references `auth.users`, otherwise Medium |
+| RLS-001 | Table defined in the files whose last RLS state is not `enabled`, or any table whose last state is an explicit `DISABLE` | High in `public` when defined in the files, otherwise Medium |
+| RLS-002 | Permissive UPDATE/DELETE/ALL policy whose USING is open | High |
+| RLS-002 | Permissive UPDATE/ALL policy whose USING is narrowed but WITH CHECK is open | Medium |
+| RLS-003 | Permissive INSERT/ALL policy whose WITH CHECK is open, not already reported | High when a column references `auth.users` or the table is `storage.objects`, otherwise Medium |
 | RLS-004 | USING or WITH CHECK mentions `user_metadata` or `raw_user_meta_data` | High |
 | RLS-005 | Permissive SELECT `USING (true)` for `PUBLIC` or `anon` | Low |
-| RLS-006 | RLS enabled, no policies | Low |
+| RLS-006 | RLS enabled with no policies, or with only restrictive policies | Low |
 | RLS-007 | Permissive write policy for `PUBLIC` (no `TO`) not already reported | Low |
+| RLS-008 | View in `public` without `security_invoker`, or a materialized view in `public` | High when it reads a table with RLS enabled, otherwise Medium |
 
-`true` is recognised after trimming, lower-casing and peeling balanced outer parentheses; no
-regex runs over policy text. Restrictive policies are never reported as open. Tables that are
-only referenced (not defined in the files) get no table-level finding. Suggested SQL quotes every
-identifier and is never executed. `src/lib/clientReport.ts` turns the findings into a
-standalone, escaped HTML report; `docs/sample-report/` holds the committed sample built from
+"Open" means always true (`true`, `1 = 1`, `'true'::boolean`) or only a signed-in check
+(`auth.uid() IS NOT NULL`, `(select auth.uid()) IS NOT NULL`, `auth.role() = 'authenticated'`).
+Both are matched after trimming, lower-casing and peeling balanced outer parentheses; no regex
+runs over policy text. A signed-in-only SELECT is not reported. Policies whose roles are only
+`service_role`, `postgres` or `supabase_admin` are skipped because those roles bypass RLS. A
+permissive policy is not reported as open when a restrictive policy for the same command (or
+ALL) and the same roles has a non-open condition. Tables that are only referenced (not defined
+in the files) get no table-level finding unless their RLS is explicitly disabled. Suggested SQL
+quotes every identifier and is never executed. `src/lib/clientReport.ts` turns the findings into
+a standalone, escaped HTML report; `docs/sample-report/` holds the committed sample built from
 `examples/vulnerable-demo/`.
+
+Views are recorded from `CREATE [OR REPLACE] [MATERIALIZED] VIEW` (name, `security_invoker`
+option, and tables named after `FROM` or `JOIN`), updated by `ALTER VIEW ... SET
+(security_invoker = ...)` and removed by `DROP VIEW`. `GRANT`, `REVOKE`, `COMMENT`, index,
+extension, sequence, type, schema and default-privilege statements are counted as parsed and
+skipped. psql meta-commands such as `\set` end at the newline and are skipped with a warning.
 
 ## Limits
 
@@ -197,7 +210,7 @@ Defined in `SQL_IMPORT_LIMITS` (`src/lib/sqlImport.ts`):
 | Files per import | 20 |
 | Bytes per file | 512 KB |
 | Combined bytes | 2 MB |
-| Statements per import | 2000 |
+| Statements per import | 5000 |
 | Expression length kept (`USING` / `WITH CHECK`) | 2000 chars (longer text is truncated and flagged per policy) |
 
 Exceeding a limit rejects the whole import with an itemised error list; no partial project is

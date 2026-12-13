@@ -44,3 +44,11 @@ create policy "Anyone can send feedback" on public.feedback
 
 -- audit_events: RLS on, but no policies at all.
 alter table public.audit_events enable row level security;
+
+-- Mistake: a public view without security_invoker runs with its owner's rights,
+-- so every note title is readable through the API despite the policies above.
+create view public.recent_notes as
+  select n.id, n.title, p.display_name, n.created_at
+  from public.notes n
+  join public.profiles p on p.id = n.owner_id
+  order by n.created_at desc;

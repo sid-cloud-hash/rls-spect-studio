@@ -349,11 +349,26 @@ export interface ImportedFileInfo {
   statements: number;
 }
 
+export interface ImportedView {
+  schema: string;
+  name: string;
+  displayName: string;
+  /** Materialized views never apply RLS of the tables they read. */
+  materialized: boolean;
+  /** security_invoker = true: the caller's RLS applies (PostgreSQL 15+). */
+  securityInvoker: boolean;
+  /** Tables named after FROM or JOIN, as "schema.name". */
+  sources: string[];
+  location: SourceLocation;
+}
+
 export interface ImportedInventory {
   version: 2;
   importedAt: string;
   files: ImportedFileInfo[];
   tables: ImportedTable[];
+  /** Views created in the files. Absent in older inventories. */
+  views?: ImportedView[];
   policyEvents: ImportedPolicyEvent[];
   statements: ImportedStatement[];
   warnings: string[];

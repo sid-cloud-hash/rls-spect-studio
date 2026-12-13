@@ -35,6 +35,7 @@ import type {
   ImportedRlsState,
   ImportedStatement,
   ImportedTable,
+  ImportedView,
   ObservationProvenance,
   ObservationSource,
   ObservedResult,
@@ -210,6 +211,19 @@ function isImportedTable(value: unknown): value is ImportedTable {
   );
 }
 
+function isImportedView(value: unknown): value is ImportedView {
+  return (
+    isRecord(value) &&
+    isString(value.schema) &&
+    isString(value.name) &&
+    isString(value.displayName) &&
+    typeof value.materialized === 'boolean' &&
+    typeof value.securityInvoker === 'boolean' &&
+    isStringList(value.sources) &&
+    isLocation(value.location)
+  );
+}
+
 /**
  * A malformed inventory table is dropped whole, never partially repaired:
  * silently losing one (e.g. restrictive) policy could turn a generated deny
@@ -259,6 +273,7 @@ function normalizeInventory(value: unknown): ImportedInventory | null {
     importedAt: value.importedAt,
     files: inventory.files,
     tables: value.tables.filter(isImportedTable),
+    ...(Array.isArray(value.views) ? { views: value.views.filter(isImportedView) } : {}),
     policyEvents: inventory.policyEvents,
     statements: inventory.statements,
     warnings: inventory.warnings,
