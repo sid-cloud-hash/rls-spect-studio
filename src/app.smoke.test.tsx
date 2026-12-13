@@ -53,6 +53,15 @@ describe('route smoke rendering', () => {
     });
   }
 
+  it('sends landing visitors to the import flow and shows no invented prices', () => {
+    const html = renderRoute('/');
+    expect(html).toContain('href="/app/import"');
+    expect(html).toContain('Check your migrations');
+    expect(html).toContain('sample-report/notely-client-report.html');
+    expect(html).not.toMatch(/\$\d+/);
+    expect(html).not.toContain('v0.1');
+  });
+
   it('links matrix actions to the selected suite, with a first-suite fallback for all suites', () => {
     const scoped = renderRoute('/app/matrix?project=proj-commerce&suite=suite-desk');
     expect(scoped).toContain('href="/app/suites/suite-desk"');

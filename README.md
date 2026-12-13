@@ -19,7 +19,7 @@ uploads your SQL.
 | **License** | [MIT](LICENSE) |
 
 <p>
-  <img src="docs/screenshots/findings.jpg" alt="RLSpect findings page for the Notely sample: 4 high, 1 medium and 3 low findings, each with the file, line and fix" width="49%">
+  <img src="docs/screenshots/findings.jpg" alt="RLSpect findings page for the Notely sample, listing each finding by severity with its file, line and fix" width="49%">
   <img src="docs/screenshots/client-report.jpg" alt="The downloadable client report for the Notely sample, with a severity summary and a fix-first list" width="49%">
 </p>
 

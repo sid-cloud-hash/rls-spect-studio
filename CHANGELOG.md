@@ -19,6 +19,11 @@ All notable changes to this project are documented in this file. The format is b
 - The release workflow builds and tests with a read-only token, and a separate job that runs
   no project code attaches the files to the release. Workflow checkouts no longer keep the
   token on disk.
+- The landing page leads with checking your own migrations and the sample report. The
+  fictional three-tier pricing is replaced by the free self-serve tool and a reviewed-for-you
+  option, and the page shows the real version number.
+- The Overview page has a **Check your migrations** action, and the workspace footer no longer
+  calls imported files fictional.
 
 ### Fixed
 
