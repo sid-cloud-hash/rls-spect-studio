@@ -31,7 +31,11 @@ import type {
   Suite,
 } from '../lib/types';
 
-const STORAGE_KEY = 'rls-spect-studio:v1';
+import {
+  clearDemoStorage,
+  saveDemoStorage,
+  type DemoStorageStatus,
+} from './demoStorage';
 
 interface CreateProjectInput {
   name: string;
@@ -61,7 +65,10 @@ interface DemoContextValue {
   state: DemoState;
   activeProject: Project | undefined;
   setActiveProject: (projectId: string) => void;
-  updateSettings: (patch: Partial<Settings>) => void;
+  updateSettings: (patch: Partial<Omit<Settings, 'persistence'>>) => void;
+  setPersistence: (enabled: boolean) => void;
+  storageStatus: DemoStorageStatus;
+  retryStorageClear: () => void;
   createProject: (input: CreateProjectInput) => { project: Project; suite: Suite };
   createImportedProject: (
     inventory: ImportedInventory,
@@ -90,6 +97,14 @@ function createId(prefix: string, seed: string): string {
 
 export function DemoProvider({ children }: { children: ReactNode }) {
   const [state, setState] = useState<DemoState>(loadPersistedState);
+  const [lastWrite, setLastWrite] = useState<{
+    state: DemoState;
+    status: 'saved' | 'save-failed';
+  } | null>(null);
+  const [clearStatus, setClearStatus] = useState<'cleared' | 'clear-failed' | 'clearing'>(
+    'clearing',
+  );
+  const persistenceVersion = useRef(0);
   const runTimers = useRef<number[]>([]);
   const nextRunRef = useRef(state.nextRunNumber);
 
@@ -122,26 +137,31 @@ export function DemoProvider({ children }: { children: ReactNode }) {
     return () => media.removeEventListener('change', apply);
   }, [state.settings.theme, state.settings.motion, state.settings.density]);
 
-  useEffect(() => {
-    if (!state.settings.persistence) {
-      try {
-        window.localStorage.removeItem(STORAGE_KEY);
-      } catch {
-        /* storage can be unavailable in hardened browsers */
-      }
-      return;
-    }
+  const retryStorageClear = useCallback(() => {
+    setClearStatus(clearDemoStorage());
+  }, []);
 
+  useEffect(() => {
+    if (!state.settings.persistence) retryStorageClear();
+  }, [state.settings.persistence, retryStorageClear]);
+
+  useEffect(() => {
+    if (!state.settings.persistence) return;
+
+    const version = persistenceVersion.current;
     const timer = window.setTimeout(() => {
-      try {
-        window.localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
-      } catch {
-        /* keep the demo usable if storage is full or blocked */
-      }
+      if (version !== persistenceVersion.current) return;
+      setLastWrite({ state, status: saveDemoStorage(state) });
     }, 180);
 
     return () => window.clearTimeout(timer);
   }, [state]);
+
+  const storageStatus: DemoStorageStatus = state.settings.persistence
+    ? lastWrite?.state === state
+      ? lastWrite.status
+      : 'saving'
+    : clearStatus;
 
   const setActiveProject = useCallback((projectId: string) => {
     setState((current) =>
@@ -151,10 +171,20 @@ export function DemoProvider({ children }: { children: ReactNode }) {
     );
   }, []);
 
-  const updateSettings = useCallback((patch: Partial<Settings>) => {
+  const updateSettings = useCallback((patch: Partial<Omit<Settings, 'persistence'>>) => {
     setState((current) => ({
       ...current,
       settings: { ...current.settings, ...patch },
+    }));
+  }, []);
+
+  const setPersistence = useCallback((enabled: boolean) => {
+    // Invalidate a write even before React runs the previous effect's cleanup.
+    persistenceVersion.current += 1;
+    if (!enabled) setClearStatus('clearing');
+    setState((current) => ({
+      ...current,
+      settings: { ...current.settings, persistence: enabled },
     }));
   }, []);
 
@@ -343,15 +373,19 @@ export function DemoProvider({ children }: { children: ReactNode }) {
   const resetDemo = useCallback(() => {
     runTimers.current.forEach((timer) => window.clearTimeout(timer));
     runTimers.current = [];
-    try {
-      window.localStorage.removeItem(STORAGE_KEY);
-    } catch {
-      /* no-op */
-    }
+    persistenceVersion.current += 1;
     const fresh = createInitialState();
     nextRunRef.current = fresh.nextRunNumber;
-    setState(fresh);
-  }, []);
+    if (state.settings.persistence) {
+      clearDemoStorage();
+    } else {
+      retryStorageClear();
+    }
+    setState({
+      ...fresh,
+      settings: { ...fresh.settings, persistence: state.settings.persistence },
+    });
+  }, [state.settings.persistence, retryStorageClear]);
 
   const activeProject = state.projects.find((project) => project.id === state.activeProjectId);
 
@@ -361,6 +395,9 @@ export function DemoProvider({ children }: { children: ReactNode }) {
       activeProject,
       setActiveProject,
       updateSettings,
+      setPersistence,
+      storageStatus,
+      retryStorageClear,
       createProject,
       createImportedProject,
       deleteImportedProject,
@@ -377,6 +414,9 @@ export function DemoProvider({ children }: { children: ReactNode }) {
       activeProject,
       setActiveProject,
       updateSettings,
+      setPersistence,
+      storageStatus,
+      retryStorageClear,
       createProject,
       createImportedProject,
       deleteImportedProject,
