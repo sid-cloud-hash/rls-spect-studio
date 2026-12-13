@@ -2,6 +2,10 @@ import { Component, type ErrorInfo, type ReactNode } from 'react';
 import { MAX_BACKUPS, STORAGE_KEY, pruneBackups } from '../../lib/demoState';
 import { Button } from './Button';
 
+function reloadPage(): void {
+  window.location.reload();
+}
+
 /** Root boundary: a render error shows a readable message instead of a blank page. */
 export class ErrorBoundary extends Component<{ children: ReactNode }, { error: Error | null }> {
   override state: { error: Error | null } = { error: null };
@@ -48,7 +52,7 @@ export class ErrorBoundary extends Component<{ children: ReactNode }, { error: E
           </p>
           <pre className="mono small">{error.message || String(error)}</pre>
           <div className="not-found__actions">
-            <Button onClick={() => window.location.reload()}>
+            <Button onClick={reloadPage}>
               Reload
             </Button>
             <Button variant="danger" onClick={this.resetLocalData}>
@@ -88,7 +92,7 @@ export class PageErrorBoundary extends Component<{ children: ReactNode }, { erro
           again.
         </p>
         <pre className="mono small">{error.message || String(error)}</pre>
-        <Button onClick={() => window.location.reload()}>Reload</Button>
+        <Button onClick={reloadPage}>Reload</Button>
       </section>
     );
   }

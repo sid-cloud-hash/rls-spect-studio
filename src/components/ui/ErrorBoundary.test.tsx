@@ -49,10 +49,10 @@ describe('ErrorBoundary', () => {
       window.localStorage.setItem(`${STORAGE_KEY}:backup-${time}`, `old-${time}`);
     }
     window.localStorage.setItem(STORAGE_KEY, '{"saved":true}');
-    const realSetItem = Storage.prototype.setItem;
+    const realSetItem: unknown = Object.getOwnPropertyDescriptor(Storage.prototype, 'setItem')?.value;
     vi.spyOn(Storage.prototype, 'setItem').mockImplementation(function (this: Storage, key, value) {
       if (key.startsWith(`${STORAGE_KEY}:backup-`)) throw new DOMException('full', 'QuotaExceededError');
-      realSetItem.call(this, key, value);
+      Reflect.apply(realSetItem as (key: string, value: string) => void, this, [key, value]);
     });
 
     render(
