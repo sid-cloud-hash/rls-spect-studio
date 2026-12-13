@@ -1,0 +1,6 @@
+# Codacy configuration. See docs/quality/CODACY_TRIAGE.md for why these paths are excluded.
+exclude_paths:
+  - '**/*.md'
+  - 'docs/sample-report/**'
+  - 'examples/**'
+  - 'supabase/tests/**'

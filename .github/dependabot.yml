@@ -5,6 +5,11 @@ updates:
     schedule:
       interval: weekly
     groups:
+      # Packages that must move together; a lone major bump of one of them cannot install.
+      react:
+        patterns: ['react', 'react-dom', '@types/react', '@types/react-dom']
+      eslint:
+        patterns: ['eslint', '@eslint/*', 'eslint-plugin-*', 'typescript-eslint']
       npm-minor-and-patch:
         update-types: [minor, patch]
 

@@ -1,0 +1,288 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'">
+<meta name="referrer" content="no-referrer">
+<title>Notely (fictional sample client) · Supabase RLS review</title>
+<style>
+  :root { color-scheme: light; --ink: #17221d; --muted: #5b655d; --line: #d8d2c2; --paper: #fbf8f1; --accent: #216c57; --high: #a3342a; --medium: #9a6a12; --low: #3f5f8a; }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: #e8e2d4; color: var(--ink); font: 14px/1.6 "Segoe UI", system-ui, sans-serif; }
+  .page { max-width: 880px; margin: 32px auto; background: var(--paper); padding: 48px 52px; border: 1px solid var(--line); }
+  .brand { font: 600 12px/1.3 "Segoe UI", sans-serif; letter-spacing: .14em; text-transform: uppercase; color: var(--accent); }
+  h1 { font: 400 38px/1.1 Georgia, "Times New Roman", serif; margin: 14px 0 6px; letter-spacing: -.01em; }
+  h2 { font: 400 23px/1.2 Georgia, serif; margin: 36px 0 10px; border-bottom: 1px solid var(--line); padding-bottom: 6px; }
+  h3 { font-size: 16px; margin: 6px 0 10px; }
+  .sub { color: var(--muted); margin: 0 0 22px; }
+  .meta { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px 20px; border-top: 2px solid var(--ink); border-bottom: 1px solid var(--line); padding: 14px 0; margin: 0 0 20px; }
+  .meta div { display: grid; gap: 2px; }
+  dt { font-size: 10px; letter-spacing: .1em; text-transform: uppercase; color: var(--muted); }
+  dd { margin: 0; font-weight: 600; }
+  .note { border-left: 3px solid var(--accent); background: #eef5f1; padding: 10px 14px; font-size: 13px; }
+  .counts { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; margin: 16px 0; }
+  .count { border: 1px solid var(--line); border-radius: 6px; padding: 12px 14px; }
+  .count strong { display: block; font: 400 34px/1 Georgia, serif; }
+  .count--high strong { color: var(--high); } .count--medium strong { color: var(--medium); } .count--low strong { color: var(--low); }
+  .count span { font-size: 11px; text-transform: uppercase; letter-spacing: .08em; color: var(--muted); }
+  .finding { border: 1px solid var(--line); border-left: 4px solid var(--low); border-radius: 6px; padding: 16px 18px; margin: 14px 0; background: #fff; break-inside: avoid; }
+  .finding--high { border-left-color: var(--high); } .finding--medium { border-left-color: var(--medium); }
+  .finding header { display: flex; justify-content: space-between; align-items: center; }
+  .sev { font-size: 10px; font-weight: 700; letter-spacing: .12em; text-transform: uppercase; padding: 3px 9px; border-radius: 999px; color: #fff; background: var(--low); }
+  .sev--high { background: var(--high); } .sev--medium { background: var(--medium); }
+  .code { font: 12px ui-monospace, "Cascadia Mono", Consolas, monospace; color: var(--muted); }
+  .facts { display: grid; grid-template-columns: 1fr 1.3fr 1.6fr; gap: 8px 16px; margin: 0 0 8px; }
+  .facts dd { font-weight: 500; font-size: 13px; }
+  .label { font-size: 10px; letter-spacing: .1em; text-transform: uppercase; color: var(--muted); margin: 12px 0 2px; font-weight: 600; }
+  .finding p { margin: 0 0 4px; }
+  pre { background: #17221d; color: #e8f1ec; padding: 10px 12px; border-radius: 4px; font: 12px/1.5 ui-monospace, Consolas, monospace; white-space: pre-wrap; word-break: break-word; }
+  .mono { font-family: ui-monospace, "Cascadia Mono", Consolas, monospace; font-size: 12.5px; }
+  table { width: 100%; border-collapse: collapse; font-size: 13px; }
+  th { text-align: left; font-size: 10px; letter-spacing: .08em; text-transform: uppercase; color: var(--muted); border-bottom: 1px solid var(--ink); padding: 6px 8px; }
+  td { border-bottom: 1px solid var(--line); padding: 7px 8px; vertical-align: top; }
+  ul { padding-left: 20px; } .warnings li { font-size: 12.5px; color: var(--muted); }
+  footer { margin-top: 36px; border-top: 1px solid var(--line); padding-top: 12px; color: var(--muted); font-size: 12px; }
+  @media print { body { background: #fff; } .page { margin: 0; border: 0; padding: 0; max-width: none; } }
+  @media (max-width: 640px) { .page { padding: 28px 20px; margin: 0; } .meta, .facts, .counts { grid-template-columns: 1fr; } }
+</style>
+</head>
+<body>
+<main class="page">
+  <p class="brand">Supabase Row Level Security review</p>
+  <h1>Notely (fictional sample client)</h1>
+  <p class="sub">Static review of the database migration files supplied by the client.</p>
+  <dl class="meta">
+    <div><dt>Prepared by</dt><dd>RLSpect Studio</dd></div>
+    <div><dt>Date</dt><dd>2026-12-13</dd></div>
+    <div><dt>Files reviewed</dt><dd>2 files, 20 statements</dd></div>
+  </dl>
+  <p class="note">Sample report. Notely is a fictional notes app whose schema was written with deliberate mistakes; the files are in examples/vulnerable-demo in the RLSpect Studio repository.</p>
+
+  <h2>Summary</h2>
+  <p>8 findings across 6 tables: 4 high, 1 medium, 3 low.</p>
+  <div class="counts">
+    <div class="count count--high"><strong>4</strong><span>High</span></div>
+    <div class="count count--medium"><strong>1</strong><span>Medium</span></div>
+    <div class="count count--low"><strong>3</strong><span>Low</span></div>
+  </div>
+  <p><strong>Fix first:</strong></p>
+  <ol><li><strong>F-01</strong> Row level security is never enabled on invoices</li>
+<li><strong>F-02</strong> UPDATE policy &quot;Anyone signed in can edit notes&quot; allows every row</li>
+<li><strong>F-03</strong> INSERT policy &quot;Signed-in users add notes&quot; accepts any row</li>
+<li><strong>F-04</strong> Policy &quot;Admins manage members&quot; trusts user_metadata</li></ol>
+
+  <h2>Scope and method</h2>
+  <p>The review read these SQL files as text with RLSpect Studio, in the order given:</p>
+  <ul><li class="mono">20261201090000_notely_schema.sql (6 statements)</li>
+<li class="mono">20261201091000_notely_policies.sql (14 statements)</li></ul>
+  <p>No database was contacted, no SQL was executed and no credentials were used. Each table's row level security state and every policy were rebuilt from the files, then checked against the rules listed under each finding (codes RLS-001 to RLS-007).</p>
+
+  <section>
+  <h2>High severity</h2>
+  <article class="finding finding--high">
+  <header>
+    <span class="sev sev--high">High</span>
+    <span class="code">F-01 · RLS-001</span>
+  </header>
+  <h3>Row level security is never enabled on invoices</h3>
+  <dl class="facts">
+    <div><dt>Table</dt><dd class="mono">invoices</dd></div>
+    <div><dt>Policy</dt><dd>—</dd></div>
+    <div><dt>Where</dt><dd class="mono">20261201090000_notely_schema.sql, line 19</dd></div>
+  </dl>
+  <p class="label">Why it matters</p>
+  <p>Tables in the public schema are reachable through Supabase&#39;s API. Without RLS, anyone holding the project&#39;s public anon key can read and change every row, as far as table grants allow.</p>
+  <p class="label">How to fix</p>
+  <p>Enable row level security, then add policies for each operation the app needs.</p>
+  <p class="label">Suggested SQL (review before running)</p><pre>ALTER TABLE &quot;public&quot;.&quot;invoices&quot; ENABLE ROW LEVEL SECURITY;</pre>
+</article>
+<article class="finding finding--high">
+  <header>
+    <span class="sev sev--high">High</span>
+    <span class="code">F-02 · RLS-002</span>
+  </header>
+  <h3>UPDATE policy &quot;Anyone signed in can edit notes&quot; allows every row</h3>
+  <dl class="facts">
+    <div><dt>Table</dt><dd class="mono">notes</dd></div>
+    <div><dt>Policy</dt><dd>Anyone signed in can edit notes</dd></div>
+    <div><dt>Where</dt><dd class="mono">20261201091000_notely_policies.sql, line 21</dd></div>
+  </dl>
+  <p class="label">Why it matters</p>
+  <p>Its USING clause is always true, so authenticated can change other people&#39;s rows in notes, as far as table grants allow.</p>
+  <p class="label">How to fix</p>
+  <p>Limit the policy to the row&#39;s owner, for example USING (owner_column = (select auth.uid())) with a matching WITH CHECK.</p>
+  
+</article>
+<article class="finding finding--high">
+  <header>
+    <span class="sev sev--high">High</span>
+    <span class="code">F-03 · RLS-003</span>
+  </header>
+  <h3>INSERT policy &quot;Signed-in users add notes&quot; accepts any row</h3>
+  <dl class="facts">
+    <div><dt>Table</dt><dd class="mono">notes</dd></div>
+    <div><dt>Policy</dt><dd>Signed-in users add notes</dd></div>
+    <div><dt>Where</dt><dd class="mono">20261201091000_notely_policies.sql, line 18</dd></div>
+  </dl>
+  <p class="label">Why it matters</p>
+  <p>WITH CHECK (true) lets authenticated insert rows with any values, so a row can claim to belong to another user through owner_id.</p>
+  <p class="label">How to fix</p>
+  <p>Check the owner column on insert: WITH CHECK (owner_id = (select auth.uid())).</p>
+  
+</article>
+<article class="finding finding--high">
+  <header>
+    <span class="sev sev--high">High</span>
+    <span class="code">F-04 · RLS-004</span>
+  </header>
+  <h3>Policy &quot;Admins manage members&quot; trusts user_metadata</h3>
+  <dl class="facts">
+    <div><dt>Table</dt><dd class="mono">team_members</dd></div>
+    <div><dt>Policy</dt><dd>Admins manage members</dd></div>
+    <div><dt>Where</dt><dd class="mono">20261201091000_notely_policies.sql, line 35</dd></div>
+  </dl>
+  <p class="label">Why it matters</p>
+  <p>Signed-in users can change their own user_metadata through the Supabase client, so a check such as role = admin can be met by anyone who edits their profile.</p>
+  <p class="label">How to fix</p>
+  <p>Decide access from data users cannot edit: app_metadata set by a trusted server, or a roles table that is itself protected by RLS.</p>
+  
+</article>
+</section>
+<section>
+  <h2>Medium severity</h2>
+  <article class="finding finding--medium">
+  <header>
+    <span class="sev sev--medium">Medium</span>
+    <span class="code">F-05 · RLS-003</span>
+  </header>
+  <h3>INSERT policy &quot;Anyone can send feedback&quot; accepts any row</h3>
+  <dl class="facts">
+    <div><dt>Table</dt><dd class="mono">feedback</dd></div>
+    <div><dt>Policy</dt><dd>Anyone can send feedback</dd></div>
+    <div><dt>Where</dt><dd class="mono">20261201091000_notely_policies.sql, line 41</dd></div>
+  </dl>
+  <p class="label">Why it matters</p>
+  <p>WITH CHECK (true) lets anon, authenticated insert rows with any values. That can be intended for something like a public form.</p>
+  <p class="label">How to fix</p>
+  <p>Keep the inserted columns minimal and add rate limiting outside the database if the table takes anonymous input.</p>
+  
+</article>
+</section>
+<section>
+  <h2>Low severity</h2>
+  <article class="finding finding--low">
+  <header>
+    <span class="sev sev--low">Low</span>
+    <span class="code">F-06 · RLS-006</span>
+  </header>
+  <h3>audit_events has RLS on but no policies</h3>
+  <dl class="facts">
+    <div><dt>Table</dt><dd class="mono">audit_events</dd></div>
+    <div><dt>Policy</dt><dd>—</dd></div>
+    <div><dt>Where</dt><dd class="mono">20261201091000_notely_policies.sql, line 46</dd></div>
+  </dl>
+  <p class="label">Why it matters</p>
+  <p>With no policies, anon and authenticated users are denied everything. That is a safe default, but if the app expects to read this table, it will silently get no rows.</p>
+  <p class="label">How to fix</p>
+  <p>If only server code (service role) uses this table, document that. Otherwise add the policies the app needs.</p>
+  
+</article>
+<article class="finding finding--low">
+  <header>
+    <span class="sev sev--low">Low</span>
+    <span class="code">F-07 · RLS-007</span>
+  </header>
+  <h3>Write policy &quot;Owners delete notes&quot; has no TO clause</h3>
+  <dl class="facts">
+    <div><dt>Table</dt><dd class="mono">notes</dd></div>
+    <div><dt>Policy</dt><dd>Owners delete notes</dd></div>
+    <div><dt>Where</dt><dd class="mono">20261201091000_notely_policies.sql, line 24</dd></div>
+  </dl>
+  <p class="label">Why it matters</p>
+  <p>Without TO, the policy applies to every role, including anon. The condition may still block anonymous users, but the intent is not stated and the policy is evaluated for every request.</p>
+  <p class="label">How to fix</p>
+  <p>State the role the policy is for, usually authenticated.</p>
+  <p class="label">Suggested SQL (review before running)</p><pre>ALTER POLICY &quot;Owners delete notes&quot; ON &quot;public&quot;.&quot;notes&quot; TO authenticated;</pre>
+</article>
+<article class="finding finding--low">
+  <header>
+    <span class="sev sev--low">Low</span>
+    <span class="code">F-08 · RLS-005</span>
+  </header>
+  <h3>Every row of profiles is readable without signing in</h3>
+  <dl class="facts">
+    <div><dt>Table</dt><dd class="mono">profiles</dd></div>
+    <div><dt>Policy</dt><dd>Profiles are public</dd></div>
+    <div><dt>Where</dt><dd class="mono">20261201091000_notely_policies.sql, line 6</dd></div>
+  </dl>
+  <p class="label">Why it matters</p>
+  <p>Anonymous visitors can read every row and every column. That is fine for public data such as published posts, and a leak for anything private.</p>
+  <p class="label">How to fix</p>
+  <p>Confirm the data is meant to be public. If some columns are private, move them to another table or expose a view with only the public columns.</p>
+  
+</article>
+</section>
+
+  <h2>Tables reviewed</h2>
+  <table>
+    <thead><tr><th>Table</th><th>RLS</th><th>Policies</th><th>Findings</th><th>Defined in files</th></tr></thead>
+    <tbody>
+<tr>
+    <td class="mono">audit_events</td>
+    <td>Enabled</td>
+    <td>0</td>
+    <td>1</td>
+    <td>Yes</td>
+  </tr>
+<tr>
+    <td class="mono">feedback</td>
+    <td>Enabled</td>
+    <td>1</td>
+    <td>1</td>
+    <td>Yes</td>
+  </tr>
+<tr>
+    <td class="mono">invoices</td>
+    <td>Not enabled</td>
+    <td>0</td>
+    <td>1</td>
+    <td>Yes</td>
+  </tr>
+<tr>
+    <td class="mono">notes</td>
+    <td>Enabled</td>
+    <td>4</td>
+    <td>3</td>
+    <td>Yes</td>
+  </tr>
+<tr>
+    <td class="mono">profiles</td>
+    <td>Enabled</td>
+    <td>2</td>
+    <td>1</td>
+    <td>Yes</td>
+  </tr>
+<tr>
+    <td class="mono">team_members</td>
+    <td>Enabled</td>
+    <td>2</td>
+    <td>1</td>
+    <td>Yes</td>
+  </tr>
+    </tbody>
+  </table>
+
+  <h2>Limits of this review</h2>
+  <ul>
+    <li>It covers only what the supplied files declare. Policies or settings changed in the Supabase dashboard, or in files not supplied, are not visible.</li>
+    <li>Table grants, storage bucket policies, views and SECURITY DEFINER functions are outside the rules in this report.</li>
+    <li>A finding is a reason to review a policy, not proof that data was exposed. No finding does not mean the policies are correct.</li>
+    <li>Policies were not run against a database. To test them, generate RLSpect's pgTAP pack and run it on a local, disposable Supabase stack.</li>
+  </ul>
+  <p>Every statement in scope was read without parser warnings.</p>
+
+  <footer>Generated with RLSpect Studio from static migration files. This report is not a certification.</footer>
+</main>
+</body>
+</html>

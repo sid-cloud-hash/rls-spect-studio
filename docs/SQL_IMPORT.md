@@ -166,6 +166,28 @@ scenario builder:
 
 There is no string matching against policy expressions to label anything "vulnerable".
 
+## Static findings (RLS-001 to RLS-007)
+
+`src/lib/staticFindings.ts` runs pure, deterministic rules over the parsed inventory. Findings
+are review prompts, never verdicts, and use only declared state:
+
+| Code | Rule | Severity |
+| --- | --- | --- |
+| RLS-001 | Table defined in the files whose last RLS state is not `enabled` | High in `public`, otherwise Medium |
+| RLS-002 | Permissive UPDATE/DELETE/ALL policy with `USING (true)`, or UPDATE/ALL with `WITH CHECK (true)` | High |
+| RLS-003 | Permissive INSERT/ALL policy with `WITH CHECK (true)` not already reported | High when a column references `auth.users`, otherwise Medium |
+| RLS-004 | USING or WITH CHECK mentions `user_metadata` or `raw_user_meta_data` | High |
+| RLS-005 | Permissive SELECT `USING (true)` for `PUBLIC` or `anon` | Low |
+| RLS-006 | RLS enabled, no policies | Low |
+| RLS-007 | Permissive write policy for `PUBLIC` (no `TO`) not already reported | Low |
+
+`true` is recognised after trimming, lower-casing and peeling balanced outer parentheses; no
+regex runs over policy text. Restrictive policies are never reported as open. Tables that are
+only referenced (not defined in the files) get no table-level finding. Suggested SQL quotes every
+identifier and is never executed. `src/lib/clientReport.ts` turns the findings into a
+standalone, escaped HTML report; `docs/sample-report/` holds the committed sample built from
+`examples/vulnerable-demo/`.
+
 ## Limits
 
 Defined in `SQL_IMPORT_LIMITS` (`src/lib/sqlImport.ts`):

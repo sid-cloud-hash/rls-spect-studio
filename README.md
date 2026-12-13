@@ -1,21 +1,74 @@
 # RLSpect Studio
 
-A demo-first RLS regression workbench for Supabase projects. It records what a user
-*should* be allowed to do, keeps observed results separate, classifies each check with
-explicit evidence rules, and exports a readable report plus an **unexecuted** pgTAP pack.
-Real pgTAP / pg_prove output can be imported as execution evidence and reported separately
-from the fictional demo.
+**Find broken Supabase Row Level Security before your users do, without giving anyone access to your database.**
 
-RLSpect Studio is deliberately not a live security scanner. The application never connects
-to a database, authenticates a user, executes SQL, or calls a network API. The only code in
-this repository that executes SQL is the opt-in pgTAP test harness and its CI workflow, which
-run a generated pack against a disposable local Supabase stack. Every simulated observation in the product is fictional demo data, and every surface says so.
-Imported execution artifacts are parsed in the browser and are never executed or uploaded.
+Apps built quickly with Supabase, often with AI coding tools, regularly ship with tables that
+have no Row Level Security (RLS), policies that let any signed-in user edit everyone's rows, or
+admin checks that trust data the user can change. RLSpect Studio reads your migration files,
+lists every table and policy, flags common RLS mistakes in plain English, and generates a pgTAP
+test pack you can run on a local Supabase stack to prove the policies behave as intended.
+
+It runs entirely in the browser. It never connects to a database, never needs a key, and never
+uploads your SQL.
+
+| | |
+| --- | --- |
+| **Live demo** | <https://sid-cloud-hash.github.io/rls-spect-studio/> (fictional data; see [docs/LIVE_DEMO.md](docs/LIVE_DEMO.md)) |
+| **Sample client report** | [Notely RLS review](docs/sample-report/notely-client-report.html), built from a [deliberately vulnerable fictional schema](examples/vulnerable-demo/) ([view rendered](https://sid-cloud-hash.github.io/rls-spect-studio/sample-report/notely-client-report.html)) |
+| **Download** | [Latest release](https://github.com/sid-cloud-hash/rls-spect-studio/releases/latest) (static build as a zip) |
+| **License** | [MIT](LICENSE) |
+
+## Try it in two minutes
+
+1. Open the [live demo](https://sid-cloud-hash.github.io/rls-spect-studio/) and choose
+   **Enter the workbench**, then **Import migrations** in the sidebar.
+2. Choose **Try a vulnerable sample**, then **Save static inventory**.
+3. The inventory page lists 8 findings (4 high, 1 medium, 3 low), each with where it is in the
+   SQL and how to fix it.
+4. Enter a client name and **Download client report** for a standalone HTML report you can print
+   to PDF.
+5. Open **Test pack** to generate pgTAP tests for the checks you author.
+
+To review your own project, use **Browse files** on the Import migrations page with the `.sql` files from
+`supabase/migrations`. They are read in your browser and never leave it.
+
+## What the static review checks
+
+| Code | Severity | Mistake |
+| --- | --- | --- |
+| RLS-001 | High (public schema) | A table defined in the migrations never enables RLS |
+| RLS-002 | High | An UPDATE, DELETE or ALL policy whose USING or WITH CHECK is `true` |
+| RLS-003 | High if the table has a column referencing `auth.users`, otherwise Medium | An INSERT policy with `WITH CHECK (true)` |
+| RLS-004 | High | A policy that decides access from `user_metadata`, which users can edit |
+| RLS-005 | Low | Every row readable by anonymous visitors (fine for public data) |
+| RLS-006 | Low | RLS enabled with no policies, so the app silently reads nothing |
+| RLS-007 | Low | A write policy with no `TO` clause, so it applies to `anon` too |
+
+A finding is a reason to review a policy, not proof that data was exposed. Policies changed in the
+Supabase dashboard, grants, storage policies, views and functions are not visible to a static
+read. That is why the next step is the pgTAP pack, which tests real behaviour on a local stack.
+
+## How it works
+
+```mermaid
+flowchart LR
+  A[Migration .sql files] -->|parsed as text in the browser| B[Policy inventory]
+  B --> C[Static findings<br/>RLS-001 to RLS-007]
+  C --> D[Client report<br/>HTML / PDF]
+  B --> E[Expected-access checks]
+  E --> F[pgTAP test pack]
+  F -->|you run it on a local Supabase| G[TAP output]
+  G -->|imported back| H[Verified report]
+```
+
+The rest of this README is the detailed reference: capabilities, routes, the evidence rules and
+the verification gates.
 
 ## What it does today
 
 | Capability | What is real | What is not |
 | --- | --- | --- |
+| Static findings and client report | Rules RLS-001 to RLS-007 run on the parsed inventory; the client report is a standalone HTML file built in the browser | Findings are review prompts, not proof of exposure; dashboard-made policies are invisible |
 | Expected-access authoring | Projects, suites, tables and checks are stored locally | No database or auth schema is read |
 | Static SQL import | Migration files are tokenised and parsed in the browser | No SQL is executed; no database is contacted |
 | Policy inventory | Tables, RLS state, policies, policies events and warnings are derived statically | The inventory can be incomplete for unsupported statements |
@@ -45,7 +98,11 @@ npm test           # Vitest (unit, interaction and route smoke)
 npm run test:coverage      # Vitest with coverage report
 npm run test:e2e           # Playwright end-to-end tests (Chromium)
 npm run test:e2e:generate  # regenerate the committed pgTAP pack in supabase/tests
+npm run report:sample      # regenerate docs/sample-report from examples/vulnerable-demo
 ```
+
+No terminal? The [live demo](https://sid-cloud-hash.github.io/rls-spect-studio/) is the same app,
+and every release has the built app as a zip that any static file server can host.
 
 `npm ci` is the supported install path; the lockfile is committed and CI verifies it.
 
@@ -66,7 +123,7 @@ native binary is permitted on the target host.
 | `/app/projects` | Project list and creation |
 | `/app/projects/:projectId` | Tables, suites, scenarios and runs for one project |
 | `/app/import` | Static SQL migration import |
-| `/app/inventory/:projectId` | Parsed policy inventory |
+| `/app/inventory/:projectId` | Parsed policy inventory, static findings and client report download |
 | `/app/suites/:suiteId` | Suite overview, scenarios and access matrix |
 | `/app/matrix` | Filterable access matrix with evidence detail |
 | `/app/scenarios/new` | Expected-access authoring |

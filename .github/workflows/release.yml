@@ -1,22 +1,38 @@
 name: Release
 
+# Builds the app and attaches a zip of the static build to a GitHub Release.
+# Works both ways a release can start:
+#  - publishing a release on the GitHub website (Releases > Draft a new release), or
+#  - pushing a v* tag from a terminal.
+# See docs/RELEASING.md.
+
 on:
+  release:
+    types: [published]
   push:
     tags: ['v*']
 
 permissions:
   contents: read
 
+concurrency:
+  group: release-${{ github.event.release.tag_name || github.ref_name }}
+  cancel-in-progress: false
+
 jobs:
   release:
-    name: Build and publish GitHub Release
+    name: Build and attach release assets
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions:
       contents: write
+    env:
+      TAG: ${{ github.event.release.tag_name || github.ref_name }}
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ env.TAG }}
 
       - name: Set up Node
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
@@ -28,15 +44,25 @@ jobs:
         run: npm ci
 
       - name: Verify
-        run: npm run lint && npm test
+        run: npm run lint && npm run typecheck && npm test
 
       - name: Build
-        run: npm run build
+        run: npx vite build
 
-      - name: Package dist
-        run: cd dist && zip -r "../rls-spect-studio-$GITHUB_REF_NAME.zip" .
+      - name: Package dist and sample report
+        run: |
+          (cd dist && zip -r "../rls-spect-studio-$TAG.zip" .)
+          cp docs/sample-report/notely-client-report.html "rlspect-sample-client-report-$TAG.html"
 
-      - name: Create GitHub Release
+      # A release published on the website already exists: attach to it. A pushed tag
+      # has no release yet: create one. Re-runs replace the assets instead of failing.
+      - name: Create or update the GitHub Release
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create "$GITHUB_REF_NAME" "rls-spect-studio-$GITHUB_REF_NAME.zip" --title "$GITHUB_REF_NAME" --generate-notes
+        run: |
+          assets=("rls-spect-studio-$TAG.zip" "rlspect-sample-client-report-$TAG.html")
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" "${assets[@]}" --clobber
+          else
+            gh release create "$TAG" "${assets[@]}" --title "$TAG" --generate-notes
+          fi
