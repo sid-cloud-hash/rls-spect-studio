@@ -6,6 +6,24 @@ All notable changes to this project are documented in this file. The format is b
 
 ## [Unreleased]
 
+### Changed
+
+- Generated pgTAP packs set `standard_conforming_strings` on right after `begin;`, so quoted
+  values read exactly as written whatever the server default is.
+- The release workflow builds and tests with a read-only token, and a separate job that runs
+  no project code attaches the files to the release. Workflow checkouts no longer keep the
+  token on disk.
+
+### Fixed
+
+- Saved data stays inside the browser's storage quota: the evidence history keeps the newest
+  50 records, imported version strings are shortened, and only the newest three backups of
+  damaged saved data are kept.
+- **Reset local data** on the error screen now resets even when there is no room left for a
+  backup.
+- An error on one workspace page now shows on that page only, with the menu still usable,
+  instead of replacing the whole app.
+
 ## [1.1.0] - 2026-12-13
 
 ### Added

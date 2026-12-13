@@ -946,7 +946,8 @@ ${excludedRows}
 
 ## Cleanup and rollback
 
-- The file starts with \`begin;\` and ends with \`rollback;\`.
+- The file starts with \`begin;\` and ends with \`rollback;\`. Right after \`begin;\` it sets
+  \`standard_conforming_strings\` on for the transaction, so quoted values read exactly as written.
 - Any fixture rows, JWT settings, and row changes (including denied DELETE attempts) are
   discarded with the transaction.
 - The generated SQL contains no \`commit\`, \`truncate\`, \`drop table\`, or fixture cleanup
@@ -1369,6 +1370,9 @@ export function generateTestPack(input: GenerateTestPackInput): TestPackResult {
       `-- Versions: Supabase CLI ${SUPABASE_CLI_VERSION}, pgTAP ${PGTAP_VERSION} (verified ${DOCS_VERIFIED_ON}).`,
       '',
       'begin;',
+      '',
+      '-- Literals below double their single quotes and never use backslash escapes.',
+      'set local standard_conforming_strings = on;',
       '',
       'create extension if not exists pgtap with schema extensions;',
       '',
