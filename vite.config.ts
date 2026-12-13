@@ -1,10 +1,6 @@
 import { defineConfig, type Plugin } from 'vitest/config';
-import { readFileSync } from 'node:fs';
 import react from '@vitejs/plugin-react';
-
-const { version } = JSON.parse(readFileSync(new URL('./package.json', import.meta.url), 'utf8')) as {
-  version: string;
-};
+import { version } from './package.json';
 
 /**
  * Adds a Content-Security-Policy to the built index.html only: the dev server
