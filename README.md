@@ -18,10 +18,15 @@ uploads your SQL.
 | **Download** | [Latest release](https://github.com/sid-cloud-hash/rls-spect-studio/releases/latest) (static build as a zip) |
 | **License** | [MIT](LICENSE) |
 
+<p>
+  <img src="docs/screenshots/findings.jpg" alt="RLSpect findings page for the Notely sample, listing each finding by severity with its file, line and fix" width="49%">
+  <img src="docs/screenshots/client-report.jpg" alt="The downloadable client report for the Notely sample, with a severity summary and a fix-first list" width="49%">
+</p>
+
 ## Try it in two minutes
 
 1. Open the [live demo](https://sid-cloud-hash.github.io/rls-spect-studio/) and choose
-   **Enter the workbench**, then **Import migrations** in the sidebar.
+   **Check your migrations**.
 2. Choose **Try a vulnerable sample**, then **Save static inventory**.
 3. The inventory page lists 9 findings (5 high, 1 medium, 3 low), each with where it is in the
    SQL and how to fix it.

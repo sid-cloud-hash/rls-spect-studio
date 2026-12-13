@@ -53,6 +53,17 @@ describe('route smoke rendering', () => {
     });
   }
 
+  it('sends landing visitors to the import flow and shows no invented prices', () => {
+    const landing = renderRoute('/');
+    expect(landing.includes('href="/app/import"')).toBe(true);
+    expect(landing.includes('Check your migrations')).toBe(true);
+    expect(landing.includes('sample-report/notely-client-report.html')).toBe(true);
+    expect(landing.includes('issues/new?template=review_request.yml')).toBe(true);
+    expect(landing.includes('mailto:')).toBe(false);
+    expect(/\$\d+/.test(landing)).toBe(false);
+    expect(landing.includes('v0.1')).toBe(false);
+  });
+
   it('links matrix actions to the selected suite, with a first-suite fallback for all suites', () => {
     const scoped = renderRoute('/app/matrix?project=proj-commerce&suite=suite-desk');
     expect(scoped).toContain('href="/app/suites/suite-desk"');

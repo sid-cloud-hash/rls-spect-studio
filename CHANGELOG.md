@@ -11,6 +11,8 @@ All notable changes to this project are documented in this file. The format is b
 - RLS-008: views in `public` without `security_invoker`, and materialized views, are reported because they skip row level security. The Notely sample now includes one.
 - Write policies that only check `auth.uid() IS NOT NULL` or `auth.role() = 'authenticated'` are reported like `true`, since any signed-in user passes them.
 - Open uploads to `storage.objects` are High; tables with only restrictive policies are reported (RLS-006).
+- A **Request a reviewed RLS check** issue form. The landing page's "Reviewed for you" option
+  links to it, so requests arrive on GitHub without a personal email on the page.
 
 ### Changed
 
@@ -19,6 +21,11 @@ All notable changes to this project are documented in this file. The format is b
 - The release workflow builds and tests with a read-only token, and a separate job that runs
   no project code attaches the files to the release. Workflow checkouts no longer keep the
   token on disk.
+- The landing page leads with checking your own migrations and the sample report. The
+  fictional three-tier pricing is replaced by the free self-serve tool and a reviewed-for-you
+  option, and the page shows the real version number.
+- The Overview page has a **Check your migrations** action, and the workspace footer no longer
+  calls imported files fictional.
 
 ### Fixed
 

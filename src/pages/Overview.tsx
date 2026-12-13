@@ -103,9 +103,13 @@ export default function Overview() {
               <Icon name="grid" size={16} />
               Open matrix
             </Link>
-            <Link className="btn btn--primary btn--md" to="/app/scenarios/new">
+            <Link className="btn btn--secondary btn--md" to="/app/scenarios/new">
               <Icon name="plus" size={16} />
               New scenario
+            </Link>
+            <Link className="btn btn--primary btn--md" to="/app/import">
+              <Icon name="upload" size={16} />
+              Check your migrations
             </Link>
           </>
         }

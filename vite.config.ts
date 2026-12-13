@@ -1,5 +1,6 @@
 import { defineConfig, type Plugin } from 'vitest/config';
 import react from '@vitejs/plugin-react';
+import { version } from './package.json';
 
 /**
  * Adds a Content-Security-Policy to the built index.html only: the dev server
@@ -40,6 +41,7 @@ export default defineConfig({
   // GitHub Pages serves the demo from /<repo>/; local builds and tests keep '/'.
   base: process.env.RLSPECT_BASE ?? '/',
   plugins: [react(), contentSecurityPolicy()],
+  define: { __APP_VERSION__: JSON.stringify(version) },
   test: {
     environment: 'node',
     include: ['src/**/*.test.{ts,tsx}'],

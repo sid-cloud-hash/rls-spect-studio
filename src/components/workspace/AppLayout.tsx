@@ -282,7 +282,8 @@ export function AppLayout() {
         <footer className="app-footer">
           <span>RLSpect Studio · local workbench</span>
           <span>
-            All checks, identities and outcomes are fictional. No database was queried.
+            Demo checks and identities are fictional. Files you import are read in this
+            browser, and no database is ever queried.
           </span>
           <Link to="/app/docs#rules">Verification rules</Link>
         </footer>

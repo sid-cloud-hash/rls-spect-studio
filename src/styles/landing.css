@@ -1878,6 +1878,12 @@
   align-items: stretch;
 }
 
+.pricing-ledger--two {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  max-width: 920px;
+  margin-inline: auto;
+}
+
 .price-tier {
   position: relative;
   display: flex;
@@ -1983,6 +1989,11 @@
 .price-tier > .btn {
   width: 100%;
   margin-top: auto;
+}
+
+.price-tier__extra {
+  align-self: center;
+  margin-top: 14px;
 }
 
 .pricing-foot {
