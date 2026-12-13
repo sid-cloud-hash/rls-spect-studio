@@ -170,6 +170,30 @@ describe('route smoke rendering', () => {
     }
   });
 
+  it('waits for the requested running demo instead of exporting another run', () => {
+    const state = createInitialState();
+    const fixture = state.runs.at(0);
+    if (!fixture) throw new Error('Missing completed run fixture');
+    const running = { ...fixture, id: 'RUN-pending', status: 'running' as const };
+    const load = vi.spyOn(demoState, 'loadPersistedState').mockReturnValue({
+      state: { ...state, runs: [running, fixture] },
+      recovery: null,
+    });
+
+    try {
+      const markup = renderRoute('/app/reports?run=RUN-pending');
+      expect(markup).toContain('is still simulating');
+      expect(markup).toContain('href="/app/runs/RUN-pending"');
+      expect(markup).not.toContain('id="report-paper"');
+      expect(markup).not.toContain('Download HTML');
+      expect(markup).not.toContain('Print / Save PDF');
+      expect(markup).not.toContain('Copy summary');
+      expect(markup).not.toContain(fixture.id);
+    } finally {
+      load.mockRestore();
+    }
+  });
+
   it('keeps the demo boundary visible in the exported report view', () => {
     const markup = renderRoute('/app/reports');
     expect(markup).toContain('DEMO');
