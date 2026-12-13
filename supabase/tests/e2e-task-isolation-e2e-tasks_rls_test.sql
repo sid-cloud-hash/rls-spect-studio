@@ -10,6 +10,9 @@
 
 begin;
 
+-- Literals below double their single quotes and never use backslash escapes.
+set local standard_conforming_strings = on;
+
 create extension if not exists pgtap with schema extensions;
 
 select plan(11);

@@ -294,7 +294,8 @@ that contain only `format`, `source` and `rawTap` still import: they are treated
 - Reports contain no credentials, connection strings, raw SQL of the customer database or
   environment secrets. Only the generated pack file name and the parsed metadata above are
   included.
-- Records live in `localStorage` under `rls-spect-studio:v1` (schema version 3). Removing a
+- Records live in `localStorage` under `rls-spect-studio:v1` (schema version 3). Only the newest
+  50 records are kept, so the history stays inside the browser's storage quota. Removing a
   record clears local state only and cannot undo any real execution.
 
 ## Deterministic insights

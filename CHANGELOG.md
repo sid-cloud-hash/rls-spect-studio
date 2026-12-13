@@ -12,6 +12,14 @@ All notable changes to this project are documented in this file. The format is b
 - Write policies that only check `auth.uid() IS NOT NULL` or `auth.role() = 'authenticated'` are reported like `true`, since any signed-in user passes them.
 - Open uploads to `storage.objects` are High; tables with only restrictive policies are reported (RLS-006).
 
+### Changed
+
+- Generated pgTAP packs set `standard_conforming_strings` on right after `begin;`, so quoted
+  values read exactly as written whatever the server default is.
+- The release workflow builds and tests with a read-only token, and a separate job that runs
+  no project code attaches the files to the release. Workflow checkouts no longer keep the
+  token on disk.
+
 ### Fixed
 
 - `REFERENCES auth.users` without a column list is now read as a foreign key to `auth.users (id)`, so owner columns are found and generated pgTAP fixtures insert valid users.
@@ -20,6 +28,13 @@ All notable changes to this project are documented in this file. The format is b
 - `ALTER TABLE ... DISABLE ROW LEVEL SECURITY` is reported even when the table is defined outside the imported files, and RLS-001 says when existing policies have no effect.
 - An UPDATE policy with an owner check in USING but `WITH CHECK (true)` is now Medium with an accurate explanation.
 - `supabase db dump` files: grants, comments, indexes and similar statements no longer count as needing review, the statement limit is 5000, psql meta-commands no longer swallow the next statement, and `CREATE OR REPLACE` statements are labelled correctly.
+- Saved data stays inside the browser's storage quota: the evidence history keeps the newest
+  50 records, imported version strings are shortened, and only the newest three backups of
+  damaged saved data are kept.
+- **Reset local data** on the error screen now resets even when there is no room left for a
+  backup.
+- An error on one workspace page now shows on that page only, with the menu still usable,
+  instead of replacing the whole app.
 
 ## [1.1.0] - 2026-12-13
 

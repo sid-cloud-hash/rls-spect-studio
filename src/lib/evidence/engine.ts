@@ -385,6 +385,11 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return Boolean(value) && typeof value === 'object' && !Array.isArray(value);
 }
 
+/** Imported version strings are kept short so a pasted file cannot bloat saved state. */
+function shortString(value: unknown): string | null {
+  return typeof value === 'string' ? value.slice(0, 200) : null;
+}
+
 function readJsonEvidence(text: string): EmbeddedJson {
   let value: unknown;
   try {
@@ -424,13 +429,9 @@ function readJsonEvidence(text: string): EmbeddedJson {
     recordedSuiteId: identity && typeof identity.suiteId === 'string' ? identity.suiteId : null,
     environment: environment
       ? {
-          supabaseCliVersion:
-            typeof environment.supabaseCliVersion === 'string'
-              ? environment.supabaseCliVersion
-              : null,
-          postgresVersion:
-            typeof environment.postgresVersion === 'string' ? environment.postgresVersion : null,
-          pgtapVersion: typeof environment.pgtapVersion === 'string' ? environment.pgtapVersion : null,
+          supabaseCliVersion: shortString(environment.supabaseCliVersion),
+          postgresVersion: shortString(environment.postgresVersion),
+          pgtapVersion: shortString(environment.pgtapVersion),
           targetClass:
             environment.targetClass === 'self-declared-local' ||
             environment.targetClass === 'self-declared-hosted' ||
@@ -439,7 +440,7 @@ function readJsonEvidence(text: string): EmbeddedJson {
               : 'unstated',
         }
       : null,
-    executedAt: typeof value.executedAt === 'string' ? value.executedAt : null,
+    executedAt: typeof value.executedAt === 'string' ? value.executedAt.slice(0, 60) : null,
     sourceFileName: typeof source.fileName === 'string' ? source.fileName : null,
   };
 }

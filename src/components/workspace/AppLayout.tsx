@@ -6,6 +6,7 @@ import { cx } from '../../lib/cx';
 import { initials } from '../../lib/format';
 import { useDemo } from '../../state/DemoStore';
 import { Brand } from '../ui/Brand';
+import { PageErrorBoundary } from '../ui/ErrorBoundary';
 import { DemoTag } from '../ui/StatusPill';
 import { Icon, type IconName } from '../ui/Icon';
 import { ThemeToggle } from '../ui/ThemeToggle';
@@ -273,7 +274,9 @@ export function AppLayout() {
         </header>
 
         <main id="app-main" className="app-main" tabIndex={-1}>
-          <Outlet />
+          <PageErrorBoundary key={location.pathname}>
+            <Outlet />
+          </PageErrorBoundary>
         </main>
 
         <footer className="app-footer">
