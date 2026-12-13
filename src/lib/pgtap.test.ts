@@ -1,9 +1,16 @@
 import { describe, expect, it } from 'vitest';
 import { IDENTITIES } from '../data/fixtures';
 import { DEMO_SIMULATION_PROVENANCE } from './engine';
-import { generateTestPack, IDENTITY_UUIDS, OTHER_USER_UUID } from './pgtap';
+import {
+  generateTestPack,
+  IDENTITY_UUIDS,
+  OTHER_USER_UUID,
+  OWNER_FORWARD_RE,
+  OWNER_REVERSED_RE,
+} from './pgtap';
 import { parseMigrationFiles } from './sqlImport';
 import type { Operation, Project, Scenario, Suite } from './types';
+import { expectDefined } from '../test/expectDefined';
 
 const OWNER_TABLE_SQL = [
   'CREATE TABLE public.tasks (',
@@ -127,7 +134,7 @@ describe('pgTAP test pack generation', () => {
     expect(pack.excluded).toEqual([]);
     expect(pack.assertions).toBe(scenarios.length);
     expect(pack.sqlFile?.name).toMatch(/^supabase\/tests\/.*_rls_test\.sql$/);
-    expect(pack.readme?.name).toMatch(/^supabase\/tests\/.*_README\.md$/);
+    expect(pack.readme.name).toMatch(/^supabase\/tests\/.*_README\.md$/);
 
     const sql = pack.sqlFile?.contents ?? '';
     expect(sql).toContain('begin;');
@@ -157,7 +164,7 @@ describe('pgTAP test pack generation', () => {
     expect(sql).not.toContain('drop table');
     expect(sql).not.toContain('truncate');
 
-    const readme = pack.readme?.contents ?? '';
+    const readme = pack.readme.contents;
     expect(readme).toContain('# pgTAP test pack');
     expect(readme).toContain('UNEXECUTED');
     expect(readme).toContain('supabase test db');
@@ -248,7 +255,7 @@ describe('pgTAP test pack generation', () => {
     expect(pack.generated).toEqual([]);
     expect(pack.status).toBe('empty');
     expect(pack.sqlFile).toBeNull();
-    expect(pack.readme?.contents).toContain('Cannot generate safely');
+    expect(pack.readme.contents).toContain('Cannot generate safely');
 
     const privileged = pack.excluded.find((item) => item.scenarioId === scenarios[0].id);
     expect(privileged?.code).toBe('privileged-role');
@@ -391,7 +398,7 @@ describe('pgTAP test pack generation', () => {
     expect(fixtureRows).toHaveLength(1);
     expect(fixtureRows[0]).toContain(`'${ownerA}'`);
     expect(sql).not.toContain(OTHER_USER_UUID);
-    expect(pack.readme?.contents).toContain(ownerA);
+    expect(pack.readme.contents).toContain(ownerA);
 
     const insertDeny =
       packFor([
@@ -655,7 +662,7 @@ describe('pgTAP test pack generation', () => {
     const first = packFor(scenarios);
     const second = packFor(scenarios);
     expect(first.sqlFile?.contents).toBe(second.sqlFile?.contents);
-    expect(first.readme?.contents).toBe(second.readme?.contents);
+    expect(first.readme.contents).toBe(second.readme.contents);
 
     const sql = first.sqlFile?.contents ?? '';
     expect(sql).not.toMatch(/(?:password|secret|api[_-]?key|jwt_secret)=/i);
@@ -851,7 +858,7 @@ describe('pgTAP generator: PostgreSQL RLS semantics', () => {
 
   it('routes the inventory timestamp through comment sanitisation', () => {
     const project = importedProject();
-    project.importedInventory!.importedAt = '2026-11-16\nselect 1; --';
+    expectDefined(project.importedInventory, 'imported inventory').importedAt = '2026-11-16\nselect 1; --';
     const sql =
       packFor([scenario({ table, operation: 'SELECT', identityId: 'user-a', expected: 'allow' })], project)
         .sqlFile?.contents ?? '';
@@ -1002,5 +1009,29 @@ describe('pgTAP generator: no vacuous deny', () => {
       expect(text.startsWith(`Scenario ${item.scenarioId}: `)).toBe(true);
       expect(/den(?:y|ied)/i.test(text)).toBe(item.expected === 'deny');
     }
+  });
+});
+
+describe('pgTAP generator: owner-check patterns', () => {
+  /** Case-insensitive keyword without the `i` flag, so quoted identifiers stay exact. */
+  function keyword(word: string): string {
+    return Array.from(word, (char) => `[${char.toLowerCase()}${char.toUpperCase()}]`).join('');
+  }
+  const authUid = `(?:"auth"|${keyword('auth')})\\s*\\.\\s*(?:"uid"|${keyword('uid')})\\s*\\(\\s*\\)`;
+  const authUidSide = `(?:${authUid}|\\(\\s*${keyword('select')}\\s+${authUid}(?:\\s+${keyword('as')}\\s+(?:"uid"|${keyword('uid')}))?\\s*\\))`;
+  const columnSide =
+    '(?:(?:"[^"]+"|[A-Za-z_][A-Za-z0-9_$]*)\\s*\\.\\s*)?(?:"([^"]+)"|([A-Za-z_][A-Za-z0-9_$]*))';
+
+  it('keeps the literal patterns in step with their readable parts', () => {
+    expect(OWNER_FORWARD_RE.source).toBe(`^${columnSide}\\s*=\\s*${authUidSide}$`);
+    expect(OWNER_REVERSED_RE.source).toBe(`^${authUidSide}\\s*=\\s*${columnSide}$`);
+  });
+
+  it('matches owner checks in both orders and in pg_dump form', () => {
+    expect(OWNER_FORWARD_RE.exec('owner_id = auth.uid()')?.[2]).toBe('owner_id');
+    expect(OWNER_FORWARD_RE.exec('t."Owner" = (select auth.uid())')?.[1]).toBe('Owner');
+    expect(OWNER_REVERSED_RE.exec('( SELECT "auth"."uid"() AS "uid") = user_id')?.[2]).toBe('user_id');
+    expect(OWNER_FORWARD_RE.exec('owner_id = AUTH.UID()')?.[2]).toBe('owner_id');
+    expect(OWNER_FORWARD_RE.test('owner_id = "AUTH"."uid"()')).toBe(false);
   });
 });

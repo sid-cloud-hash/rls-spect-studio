@@ -36,7 +36,7 @@ function renderStore() {
 beforeEach(() => {
   // jsdom has no matchMedia; the store reads it to resolve the system theme.
   window.matchMedia = () =>
-    ({ matches: false, addEventListener() {}, removeEventListener() {} }) as unknown as MediaQueryList;
+    ({ matches: false, addEventListener: () => undefined, removeEventListener: () => undefined }) as unknown as MediaQueryList;
 });
 
 afterEach(() => {
@@ -48,7 +48,7 @@ describe('DemoProvider persistence', () => {
   it('writes state changes to localStorage', async () => {
     renderStore();
     fireEvent.click(screen.getByRole('button', { name: 'Create' }));
-    await waitFor(() => expect(window.localStorage.getItem(STORAGE_KEY)).toContain('Probe project'));
+    await waitFor(() => { expect(window.localStorage.getItem(STORAGE_KEY)).toContain('Probe project'); });
   });
 
   it('flushes a pending save synchronously on pagehide', () => {
@@ -73,14 +73,14 @@ describe('DemoProvider persistence', () => {
       key.startsWith(`${STORAGE_KEY}:backup-`),
     );
     expect(backupKeys).toHaveLength(1);
-    expect(window.localStorage.getItem(backupKeys[0]!)).toBe('{not json');
+    expect(window.localStorage.getItem(backupKeys[0])).toBe('{not json');
     expect(screen.getByRole('alert').textContent).toContain(backupKeys[0]);
   });
 
   it('adopts state written by another tab', () => {
     renderStore();
     const other = createInitialState();
-    other.projects[0]!.name = 'Renamed in another tab';
+    other.projects[0].name = 'Renamed in another tab';
     act(() => {
       window.dispatchEvent(
         new StorageEvent('storage', { key: STORAGE_KEY, newValue: JSON.stringify(other) }),
@@ -103,7 +103,7 @@ describe('DemoProvider persistence', () => {
       key.startsWith(`${STORAGE_KEY}:backup-`),
     );
     expect(backupKeys).toHaveLength(1);
-    expect(window.localStorage.getItem(backupKeys[0]!)).toBe(foreign);
+    expect(window.localStorage.getItem(backupKeys[0])).toBe(foreign);
     expect(screen.getByRole('alert').textContent).toContain(backupKeys[0]);
 
     window.dispatchEvent(new Event('pagehide'));

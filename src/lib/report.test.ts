@@ -59,18 +59,18 @@ function render(run: Run): string {
 
 describe('report generation', () => {
   it('names itself as a simulated demo report', () => {
-    const html = render(runWith([scenario()]));
-    expect(html).toContain('DEMO · SIMULATED DATA');
-    expect(html).toContain('Simulated report.');
-    expect(html).toContain('No database was contacted.');
+    const markup = render(runWith([scenario()]));
+    expect(markup).toContain('DEMO · SIMULATED DATA');
+    expect(markup).toContain('Simulated report.');
+    expect(markup).toContain('No database was contacted.');
   });
 
   it('locks the export down with a CSP and no referrer', () => {
-    const html = render(runWith([scenario()]));
-    expect(html).toContain(
+    const markup = render(runWith([scenario()]));
+    expect(markup).toContain(
       `<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'">`,
     );
-    expect(html).toContain('<meta name="referrer" content="no-referrer">');
+    expect(markup).toContain('<meta name="referrer" content="no-referrer">');
   });
 
   it('uses decided checks for agreement and states the definition', () => {
@@ -80,38 +80,38 @@ describe('report generation', () => {
       scenario({ id: 'r', actual: 'unknown', evidence: 'none', expected: 'deny' }),
     ]);
     const summary = summarizeResults(run.results);
-    const html = render(run);
+    const markup = render(run);
 
     expect(summary.decided).toBe(2);
     expect(summary.agreementPct).toBe(50);
-    expect(html).toContain('<strong>50%</strong><span>of decided checks agree</span>');
-    expect(html).toContain('Agreement is pass ÷ (pass + mismatch) over decided checks.');
-    expect(html).toContain('Review items remain unconfirmed');
+    expect(markup).toContain('<strong>50%</strong><span>of decided checks agree</span>');
+    expect(markup).toContain('Agreement is pass ÷ (pass + mismatch) over decided checks.');
+    expect(markup).toContain('Review items remain unconfirmed');
   });
 
   it('shows a dash when nothing is decided', () => {
-    const html = render(
+    const markup = render(
       runWith([scenario({ actual: 'unknown', evidence: 'none', expected: 'deny' })]),
     );
-    expect(html).toContain('<strong>—</strong>');
-    expect(html).not.toContain('<strong>0%</strong>');
+    expect(markup).toContain('<strong>—</strong>');
+    expect(markup).not.toContain('<strong>0%</strong>');
   });
 
   it('reports provenance for every row and never claims observed data', () => {
-    const html = render(runWith([scenario()]));
-    expect(html).toContain('Simulated demo');
-    expect(html).toContain('<th>Provenance</th>');
-    expect(html).toContain('(simulated)');
+    const markup = render(runWith([scenario()]));
+    expect(markup).toContain('Simulated demo');
+    expect(markup).toContain('<th>Provenance</th>');
+    expect(markup).toContain('(simulated)');
   });
 
   it('does not invent a measured runtime', () => {
-    const html = render(runWith([scenario()]));
-    expect(html).toContain('Not measured in demo mode');
-    expect(html).not.toContain('Recorded duration');
+    const markup = render(runWith([scenario()]));
+    expect(markup).toContain('Not measured in demo mode');
+    expect(markup).not.toContain('Recorded duration');
   });
 
   it('escapes user-supplied text', () => {
-    const html = render(
+    const markup = render(
       runWith([
         scenario({
           rationale: '<script>alert("x")</script>',
@@ -119,21 +119,21 @@ describe('report generation', () => {
         }),
       ]),
     );
-    expect(html).not.toContain('<script>alert');
-    expect(html).not.toContain('<img src=x');
-    expect(html).toContain('&lt;script&gt;alert(&quot;x&quot;)&lt;/script&gt;');
+    expect(markup).not.toContain('<script>alert');
+    expect(markup).not.toContain('<img src=x');
+    expect(markup).toContain('&lt;script&gt;alert(&quot;x&quot;)&lt;/script&gt;');
   });
 
   it('can omit the review queue without changing the results table', () => {
     const run = runWith([scenario()]);
-    const html = buildReportDocument({
+    const markup = buildReportDocument({
       run,
       preparedBy: 'Mira Chen',
       generatedAt,
       includeReviewQueue: false,
     });
-    expect(html).not.toContain('Review queue</h2>');
-    expect(html).toContain('Results by scenario');
+    expect(markup).not.toContain('Review queue</h2>');
+    expect(markup).toContain('Results by scenario');
   });
 
   it('keeps the demo report file name stable and dated', () => {
@@ -144,8 +144,8 @@ describe('report generation', () => {
 
   it('renders a fixture run without throwing', () => {
     const run = createInitialState().runs[0];
-    const html = render(run);
-    expect(html).toContain(run.id);
-    expect(html).toContain('Results by scenario');
+    const markup = render(run);
+    expect(markup).toContain(run.id);
+    expect(markup).toContain('Results by scenario');
   });
 });

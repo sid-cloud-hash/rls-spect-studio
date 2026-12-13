@@ -102,7 +102,7 @@ export function prepareDemoRun(input: {
   projectId: string;
   suiteId: string;
   scenarios: Scenario[];
-  identityKinds: Record<string, IdentityKind>;
+  identityKinds: Partial<Record<string, IdentityKind>>;
 }): PreparedRun {
   const updatedScenarios = input.scenarios.map((scenario) => {
     const identityKind = input.identityKinds[scenario.identityId] ?? 'authenticated';

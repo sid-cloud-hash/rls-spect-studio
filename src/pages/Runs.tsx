@@ -42,13 +42,12 @@ export function Runs() {
   const runnable = useMemo(
     () =>
       state.suites
-        .map((suite) => {
+        .flatMap((suite) => {
           const project = state.projects.find((item) => item.id === suite.projectId);
           const checks = state.scenarios.filter((scenario) => scenario.suiteId === suite.id).length;
-          return { suite, project, checks };
+          return project && checks > 0 ? [{ suite, project, checks }] : [];
         })
-        .filter((item) => item.checks > 0 && item.project)
-        .sort((a, b) => a.project!.name.localeCompare(b.project!.name)),
+        .sort((a, b) => a.project.name.localeCompare(b.project.name)),
     [state.suites, state.scenarios, state.projects],
   );
 
@@ -90,7 +89,7 @@ export function Runs() {
               <Icon name="file" size={17} />
               <span>Reports</span>
             </Link>
-            <Button icon="play" onClick={() => setLauncher(true)}>
+            <Button icon="play" onClick={() => { setLauncher(true); }}>
               Start demo run
             </Button>
           </>
@@ -103,14 +102,14 @@ export function Runs() {
           <input
             type="search"
             value={query}
-            onChange={(event) => setQuery(event.target.value)}
+            onChange={(event) => { setQuery(event.target.value); }}
             placeholder="Search run ID, suite or project"
             aria-label="Search demo runs"
           />
         </div>
         <label className="filter-field">
           <span>Project</span>
-          <select value={projectFilter} onChange={(event) => setProjectFilter(event.target.value)}>
+          <select value={projectFilter} onChange={(event) => { setProjectFilter(event.target.value); }}>
             <option value="all">All projects</option>
             {state.projects.map((project) => (
               <option key={project.id} value={project.id}>
@@ -123,8 +122,7 @@ export function Runs() {
           <span>Status</span>
           <select
             value={statusFilter}
-            onChange={(event) =>
-              setStatusFilter(event.target.value as 'all' | 'running' | 'complete')
+            onChange={(event) => { setStatusFilter(event.target.value as 'all' | 'running' | 'complete'); }
             }
           >
             <option value="all">All statuses</option>
@@ -144,7 +142,7 @@ export function Runs() {
             title="No demo runs yet"
             description="Start a run to produce deterministic fictional observations for a suite. Nothing is executed against Supabase."
             action={
-              <Button icon="play" onClick={() => setLauncher(true)}>
+              <Button icon="play" onClick={() => { setLauncher(true); }}>
                 Start first demo run
               </Button>
             }
@@ -274,11 +272,11 @@ export function Runs() {
 
       <Modal
         open={launcher}
-        onClose={() => setLauncher(false)}
+        onClose={() => { setLauncher(false); }}
         title="Start a demo run"
         description="Choose a suite. Progress takes a few seconds and exists only in this browser."
         footer={
-          <Button variant="ghost" onClick={() => setLauncher(false)}>
+          <Button variant="ghost" onClick={() => { setLauncher(false); }}>
             Close
           </Button>
         }
@@ -304,11 +302,11 @@ export function Runs() {
                   <span className="launcher-list__copy">
                     <strong>{suite.name}</strong>
                     <span className="muted small">
-                      {project!.name} · {project!.schema} · {checks} checks
+                      {project.name} · {project.schema} · {checks} checks
                       {lastRun ? ` · last ${lastRun.id}` : ''}
                     </span>
                   </span>
-                  <Button size="sm" variant="secondary" icon="play" onClick={() => launch(suite.id)}>
+                  <Button size="sm" variant="secondary" icon="play" onClick={() => { launch(suite.id); }}>
                     Run demo
                   </Button>
                 </li>

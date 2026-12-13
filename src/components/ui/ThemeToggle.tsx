@@ -17,7 +17,7 @@ export function ThemeToggle({ withLabel = false }: { withLabel?: boolean }) {
     <button
       type="button"
       className={cx('theme-toggle', withLabel && 'theme-toggle--label')}
-      onClick={() => updateSettings({ theme: next })}
+      onClick={() => { updateSettings({ theme: next }); }}
       // With a visible label, that label is the name (WCAG 2.5.3); the title still explains it.
       aria-label={withLabel ? undefined : `Switch to ${next === 'ink' ? 'ink' : 'paper'} theme`}
       title={`Switch to ${next} theme`}

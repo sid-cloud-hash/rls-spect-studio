@@ -48,6 +48,20 @@ describe('TAP parsing', () => {
     expect(parsed.errors).toEqual([]);
   });
 
+  it('ignores metadata headers named after object prototype members', () => {
+    const baseline = parseTap('1..1\nok 1 - Scenario scenario-a: reads own row');
+    const parsed = parseTap(
+      [
+        '# constructor: injected',
+        '# tostring: injected',
+        '1..1',
+        'ok 1 - Scenario scenario-a: reads own row',
+      ].join('\n'),
+    );
+    expect(parsed.environment).toEqual(baseline.environment);
+    expect(Object.keys(parsed.environment)).toEqual(Object.keys(baseline.environment));
+  });
+
   it('treats TODO as an unknown result rather than a pass', () => {
     const parsed = parseTap('1..1\nok 1 - Scenario scenario-a: later # TODO revisit');
     expect(parsed.assertions[0].result).toBe('unknown');

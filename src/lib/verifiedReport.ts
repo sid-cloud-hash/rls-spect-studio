@@ -63,7 +63,7 @@ export function buildVerifiedReportDocument({
   const assertionRows = evidence.assertions
     .map(
       (assertion) => `<tr class="row--${assertion.result}">
-        <td class="mono">${assertion.number === null ? '—' : assertion.number}</td>
+        <td class="mono">${assertion.number ?? '—'}</td>
         <td><span class="res res--${assertion.result}">${e(assertionResultLabels[assertion.result])}</span></td>
         <td class="mono">${e(assertion.scenarioId ?? 'unlisted')}</td>
         <td>${e(assertion.description)}</td>
@@ -224,7 +224,7 @@ export function buildVerifiedReportDocument({
     <div><dt>Generated</dt><dd>${e(generated)}</dd></div>
     <div><dt>Status</dt><dd>${e(executionStatusLabels[evidence.status])}</dd></div>
     <div><dt>Source file</dt><dd>${e(evidence.sourceFileName)}</dd></div>
-    <div><dt>Plan</dt><dd>${evidence.plan === null ? 'Not declared' : evidence.plan}</dd></div>
+    <div><dt>Plan</dt><dd>${evidence.plan ?? 'Not declared'}</dd></div>
     <div><dt>Artifact hash</dt><dd>${evidence.errors.length === 0 ? 'Recomputed from imported bytes' : 'Unverified'}</dd></div>
   </dl>
 

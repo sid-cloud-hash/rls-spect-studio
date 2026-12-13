@@ -210,10 +210,10 @@
   line-height: 1.55;
 }
 
-.evidence-banner__scope {
-  margin-top: 8px !important;
-  color: var(--text-3) !important;
-  font-size: 0.72rem !important;
+.evidence-banner p.evidence-banner__scope {
+  margin-top: 8px;
+  color: var(--text-3);
+  font-size: 0.72rem;
 }
 
 .evidence-stats {
@@ -496,10 +496,10 @@ table.data tr.row--fail td {
   white-space: pre;
 }
 
-.evidence-insight__note {
-  margin: 8px 0 0 !important;
-  color: var(--text-3) !important;
-  font-size: 0.68rem !important;
+.evidence-insight p.evidence-insight__note {
+  margin: 8px 0 0;
+  color: var(--text-3);
+  font-size: 0.68rem;
 }
 
 .evidence-records-bar {

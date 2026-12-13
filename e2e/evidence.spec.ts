@@ -17,7 +17,7 @@ test('imports TAP evidence bound to the pack and renders a parsed pass', async (
     });
   await expect.poll(readScenarioId).toBeTruthy();
   const scenarioId = await readScenarioId();
-  const tap = `${(await metadata.textContent())!.trim()}\n1..1\nok 1 - Scenario ${scenarioId}: permitted SELECT\n`;
+  const tap = `${(await metadata.textContent() ?? '').trim()}\n1..1\nok 1 - Scenario ${scenarioId}: permitted SELECT\n`;
 
   await page.locator('input[type="file"]').setInputFiles({
     name: 'run.tap',

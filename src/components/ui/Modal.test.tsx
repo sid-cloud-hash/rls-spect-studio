@@ -3,15 +3,16 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { useState } from 'react';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { Modal } from './Modal';
+import { expectDefined } from '../../test/expectDefined';
 
 function Harness() {
   const [open, setOpen] = useState(false);
   return (
     <>
-      <button type="button" onClick={() => setOpen(true)}>
+      <button type="button" onClick={() => { setOpen(true); }}>
         Open dialog
       </button>
-      <Modal open={open} onClose={() => setOpen(false)} title="Probe dialog">
+      <Modal open={open} onClose={() => { setOpen(false); }} title="Probe dialog">
         <button type="button">Last action</button>
       </Modal>
     </>
@@ -19,9 +20,16 @@ function Harness() {
 }
 
 // jsdom has no layout, so offsetParent is always null; Modal uses it to skip hidden controls.
-const offsetParent = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'offsetParent')!;
+// offsetParent lives on the prototype shared by every element type, one level above <span>'s own.
+const elementPrototype = Object.getPrototypeOf(
+  Object.getPrototypeOf(document.createElement('span')),
+) as object;
+const offsetParent = expectDefined(
+  Object.getOwnPropertyDescriptor(elementPrototype, 'offsetParent'),
+  'offsetParent descriptor',
+);
 beforeAll(() => {
-  Object.defineProperty(HTMLElement.prototype, 'offsetParent', {
+  Object.defineProperty(elementPrototype, 'offsetParent', {
     configurable: true,
     get(this: HTMLElement) {
       return this.parentElement;
@@ -29,7 +37,7 @@ beforeAll(() => {
   });
 });
 afterAll(() => {
-  Object.defineProperty(HTMLElement.prototype, 'offsetParent', offsetParent);
+  Object.defineProperty(elementPrototype, 'offsetParent', offsetParent);
   cleanup();
 });
 
@@ -42,7 +50,7 @@ describe('Modal', () => {
 
     const close = screen.getByRole('button', { name: 'Close dialog' });
     const last = screen.getByRole('button', { name: 'Last action' });
-    await waitFor(() => expect(document.activeElement).toBe(close));
+    await waitFor(() => { expect(document.activeElement).toBe(close); });
 
     fireEvent.keyDown(document, { key: 'Tab', shiftKey: true });
     expect(document.activeElement).toBe(last);

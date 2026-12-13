@@ -121,7 +121,7 @@ export function Settings() {
                       state.settings.theme === option.value && 'is-selected',
                     )}
                     aria-pressed={state.settings.theme === option.value}
-                    onClick={() => updateSettings({ theme: option.value })}
+                    onClick={() => { updateSettings({ theme: option.value }); }}
                   >
                     <span
                       className={cx(
@@ -158,7 +158,7 @@ export function Settings() {
                       state.settings.motion === option.value && 'is-selected',
                     )}
                     aria-pressed={state.settings.motion === option.value}
-                    onClick={() => updateSettings({ motion: option.value })}
+                    onClick={() => { updateSettings({ motion: option.value }); }}
                   >
                     <span className="setting-option__label">
                       <Icon name={option.icon} size={15} />
@@ -185,7 +185,7 @@ export function Settings() {
                       state.settings.density === option.value && 'is-selected',
                     )}
                     aria-pressed={state.settings.density === option.value}
-                    onClick={() => updateSettings({ density: option.value })}
+                    onClick={() => { updateSettings({ density: option.value }); }}
                   >
                     <span className="setting-option__label">
                       <Icon name={option.icon} size={15} />
@@ -273,7 +273,7 @@ export function Settings() {
               <input
                 type="checkbox"
                 checked={state.settings.persistence}
-                onChange={(event) => setPersistence(event.target.checked)}
+                onChange={(event) => { setPersistence(event.target.checked); }}
                 aria-describedby="demo-storage-status"
               />
               <span className="switch" aria-hidden="true" />
@@ -301,7 +301,7 @@ export function Settings() {
                   fixtures. Preferences are also reset.
                 </p>
               </div>
-              <Button variant="danger" icon="alert" onClick={() => setResetOpen(true)}>
+              <Button variant="danger" icon="alert" onClick={() => { setResetOpen(true); }}>
                 Reset demo data
               </Button>
             </div>
@@ -377,13 +377,13 @@ export function Settings() {
 
       <Modal
         open={resetOpen}
-        onClose={() => setResetOpen(false)}
+        onClose={() => { setResetOpen(false); }}
         title="Reset all demo data?"
         description="This restores the seeded fictional projects and preferences. Created demo records in this browser will be discarded."
         size="sm"
         footer={
           <>
-            <Button variant="ghost" onClick={() => setResetOpen(false)}>
+            <Button variant="ghost" onClick={() => { setResetOpen(false); }}>
               Keep my demo
             </Button>
             <Button variant="danger" icon="alert" onClick={confirmReset}>

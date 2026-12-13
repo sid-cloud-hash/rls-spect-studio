@@ -88,7 +88,7 @@ export function Projects() {
     const runs = state.runs
       .filter((run) => run.projectId === projectId)
       .sort((a, b) => b.startedAt.localeCompare(a.startedAt));
-    return runs[0];
+    return runs.at(0);
   };
 
   const activeSelections = (project: Project) => project.id === activeProject?.id;
@@ -113,10 +113,10 @@ export function Projects() {
         }
         actions={
           <>
-            <Button variant="secondary" icon="grid" onClick={() => navigate('/app/matrix')}>
+            <Button variant="secondary" icon="grid" onClick={() => { navigate('/app/matrix'); }}>
               Open matrix
             </Button>
-            <Button icon="plus" onClick={() => setCreating(true)}>
+            <Button icon="plus" onClick={() => { setCreating(true); }}>
               New demo project
             </Button>
           </>
@@ -136,7 +136,7 @@ export function Projects() {
             <input
               type="search"
               value={query}
-              onChange={(event) => setQuery(event.target.value)}
+              onChange={(event) => { setQuery(event.target.value); }}
               placeholder="Search name, schema or intent"
               aria-label="Search demo projects"
             />
@@ -149,7 +149,7 @@ export function Projects() {
             title="No demo projects match that search"
             description={`Nothing covers “${query.trim()}”. Clear the search or create a fresh fictional schema.`}
             action={
-              <Button variant="secondary" onClick={() => setQuery('')}>
+              <Button variant="secondary" onClick={() => { setQuery(''); }}>
                 Clear search
               </Button>
             }
@@ -239,7 +239,7 @@ export function Projects() {
                           <Link
                             to={`/app/projects/${project.id}`}
                             className="btn btn--secondary btn--sm"
-                            onClick={() => setActiveProject(project.id)}
+                            onClick={() => { setActiveProject(project.id); }}
                           >
                             <span>Open project</span>
                             <Icon name="arrow-right" size={15} />
@@ -287,7 +287,7 @@ export function Projects() {
               id="project-name"
               name="name"
               value={name}
-              onChange={(event) => setName(event.target.value)}
+              onChange={(event) => { setName(event.target.value); }}
               placeholder="e.g. Northwind · Billing"
               aria-invalid={Boolean(errors.name)}
               aria-describedby={errors.name ? 'project-name-error' : undefined}
@@ -308,7 +308,7 @@ export function Projects() {
                 name="schema"
                 className="mono"
                 value={schema}
-                onChange={(event) => setSchema(event.target.value.toLowerCase())}
+                onChange={(event) => { setSchema(event.target.value.toLowerCase()); }}
                 placeholder="billing"
                 aria-invalid={Boolean(errors.schema)}
                 aria-describedby={errors.schema ? 'project-schema-error' : 'project-schema-hint'}
@@ -329,7 +329,7 @@ export function Projects() {
                 id="project-template"
                 name="template"
                 value={template}
-                onChange={(event) => setTemplate(event.target.value as 'customer' | 'content')}
+                onChange={(event) => { setTemplate(event.target.value as 'customer' | 'content'); }}
               >
                 <option value="customer">Customer records (4 tables)</option>
                 <option value="content">Editorial content (4 tables)</option>
@@ -348,7 +348,7 @@ export function Projects() {
               rows={3}
               value={description}
               maxLength={200}
-              onChange={(event) => setDescription(event.target.value)}
+              onChange={(event) => { setDescription(event.target.value); }}
               placeholder="What should this demo prove about row-level access?"
             />
             <p className="field-hint">{description.length}/200 characters</p>

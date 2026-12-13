@@ -299,7 +299,7 @@ export function LandingDemo() {
         setPhase('done');
       }
     }, 95);
-    return () => window.clearInterval(timer);
+    return () => { window.clearInterval(timer); };
   }, [phase]);
 
   const runDemo = () => {
@@ -374,7 +374,7 @@ export function LandingDemo() {
                         className={`preview-cell preview-cell--${cell.state}`}
                         aria-label={`${cell.table} ${cell.operation} for ${cell.identity}: ${stateLabel[cell.state]}. Show details.`}
                         aria-pressed={selectedId === cell.id}
-                        onClick={() => setSelectedId(cell.id)}
+                        onClick={() => { setSelectedId(cell.id); }}
                       >
                         <CellIcon state={cell.state} />
                       </button>

@@ -35,7 +35,7 @@ export default function Overview() {
   useDocumentTitle('Overview');
   const { state, activeProject } = useDemo();
 
-  const project = activeProject ?? state.projects[0];
+  const project = activeProject ?? state.projects.at(0);
   const projectScenarios = state.scenarios.filter(
     (scenario) => scenario.projectId === project?.id,
   );
@@ -64,7 +64,7 @@ export default function Overview() {
   const firstName = (state.settings.displayName || 'there').split(' ')[0];
   const hour = new Date().getHours();
   const greeting = hour < 12 ? 'Good morning' : hour < 18 ? 'Good afternoon' : 'Good evening';
-  const latestRun = runs[0];
+  const latestRun = runs.at(0);
 
   const ring = 2 * Math.PI * 52;
   const ringOffset = ring * (1 - summary.agreementPct / 100);

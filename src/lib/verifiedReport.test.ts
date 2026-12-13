@@ -112,48 +112,48 @@ describe('verified execution report', () => {
   it('renders a standalone report from imported evidence only', async () => {
     const evidence = await failingEvidence();
     const insights = await generateInsights(evidence);
-    const html = buildVerifiedReportDocument({
+    const markup = buildVerifiedReportDocument({
       evidence,
       insights,
       preparedBy: 'Analyst',
       generatedAt,
     });
 
-    expect(html.startsWith('<!doctype html>')).toBe(true);
-    expect(html).toContain(
+    expect(markup.startsWith('<!doctype html>')).toBe(true);
+    expect(markup).toContain(
       `<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'">`,
     );
-    expect(html).toContain('<meta name="referrer" content="no-referrer">');
-    expect(html).toContain(evidence.id);
-    expect(html).toContain('Verified execution report');
-    expect(html).toContain('Imported suite');
-    expect(html).toContain('Failures');
-    expect(html).toContain('scenario-b');
-    expect(html).toContain(evidence.artifactSha256);
-    expect(html).toContain('Hashes prove file integrity only');
-    expect(html).toContain('not a security certification');
-    expect(html).toContain('not independently authenticated');
-    expect(html).toContain('Self-declared local target');
-    expect(html).toContain('Recomputed pack SHA-256');
-    expect(html).toContain('Suggestion only');
-    expect(html).toContain('Analyst');
-    expect(html).not.toContain('DEMO · SIMULATED DATA');
-    expect(html).not.toContain('Simulated report');
+    expect(markup).toContain('<meta name="referrer" content="no-referrer">');
+    expect(markup).toContain(evidence.id);
+    expect(markup).toContain('Verified execution report');
+    expect(markup).toContain('Imported suite');
+    expect(markup).toContain('Failures');
+    expect(markup).toContain('scenario-b');
+    expect(markup).toContain(evidence.artifactSha256);
+    expect(markup).toContain('Hashes prove file integrity only');
+    expect(markup).toContain('not a security certification');
+    expect(markup).toContain('not independently authenticated');
+    expect(markup).toContain('Self-declared local target');
+    expect(markup).toContain('Recomputed pack SHA-256');
+    expect(markup).toContain('Suggestion only');
+    expect(markup).toContain('Analyst');
+    expect(markup).not.toContain('DEMO · SIMULATED DATA');
+    expect(markup).not.toContain('Simulated report');
   });
 
   it('escapes untrusted assertion text and never injects markup', async () => {
     const evidence = await failingEvidence();
-    const html = buildVerifiedReportDocument({
+    const markup = buildVerifiedReportDocument({
       evidence,
       insights: [],
       preparedBy: '<img src=x onerror=alert(2)>',
       generatedAt,
     });
 
-    expect(html).not.toContain('<script>alert(1)</script>');
-    expect(html).not.toContain('<img src=x');
-    expect(html).toContain('&lt;script&gt;alert(1)&lt;/script&gt;');
-    expect(html).toContain('&lt;img src=x onerror=alert(2)&gt;');
+    expect(markup).not.toContain('<script>alert(1)</script>');
+    expect(markup).not.toContain('<img src=x');
+    expect(markup).toContain('&lt;script&gt;alert(1)&lt;/script&gt;');
+    expect(markup).toContain('&lt;img src=x onerror=alert(2)&gt;');
   });
 
   it('refuses to build a verified report from invalid evidence', async () => {

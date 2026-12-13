@@ -162,7 +162,7 @@ export function DemoProvider({ children }: { children: ReactNode }) {
       writesBlocked.current = true;
       const { recovery } = loadPersistedState({
         getItem: () => raw,
-        setItem: (key, value) => window.localStorage.setItem(key, value),
+        setItem: (key, value) => { window.localStorage.setItem(key, value); },
       });
       pushToast(
         recovery?.backupKey
@@ -172,7 +172,7 @@ export function DemoProvider({ children }: { children: ReactNode }) {
       );
     };
     window.addEventListener('storage', onStorage);
-    return () => window.removeEventListener('storage', onStorage);
+    return () => { window.removeEventListener('storage', onStorage); };
   }, [pushToast]);
 
   useEffect(() => {
@@ -181,7 +181,7 @@ export function DemoProvider({ children }: { children: ReactNode }) {
 
   useEffect(
     () => () => {
-      runTimers.current.forEach((timer) => window.clearTimeout(timer));
+      runTimers.current.forEach((timer) => { window.clearTimeout(timer); });
     },
     [],
   );
@@ -201,7 +201,7 @@ export function DemoProvider({ children }: { children: ReactNode }) {
     apply();
     if (state.settings.theme !== 'system') return;
     media.addEventListener('change', apply);
-    return () => media.removeEventListener('change', apply);
+    return () => { media.removeEventListener('change', apply); };
   }, [state.settings.theme, state.settings.motion, state.settings.density]);
 
   // The latest state still waiting for its debounced write, so it can be flushed on page hide.
@@ -248,7 +248,7 @@ export function DemoProvider({ children }: { children: ReactNode }) {
 
     pendingSave.current = state;
     const timer = window.setTimeout(flushSave, 180);
-    return () => window.clearTimeout(timer);
+    return () => { window.clearTimeout(timer); };
   }, [state, flushSave]);
 
   // A reload or tab close inside the debounce window must not drop the last change.
@@ -489,7 +489,7 @@ export function DemoProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const resetDemo = useCallback(() => {
-    runTimers.current.forEach((timer) => window.clearTimeout(timer));
+    runTimers.current.forEach((timer) => { window.clearTimeout(timer); });
     runTimers.current = [];
     pendingSave.current = null;
     const cleared = clearDemoStorage();

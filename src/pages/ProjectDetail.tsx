@@ -80,7 +80,7 @@ export function ProjectDetail() {
     );
   };
 
-  const firstSuite = suites[0];
+  const firstSuite = suites.at(0);
 
   return (
     <div className="page">
@@ -136,7 +136,7 @@ export function ProjectDetail() {
             <Button variant="secondary" icon="play" onClick={runAll}>
               Run project demo
             </Button>
-            <Button variant="secondary" icon="plus" onClick={() => setSuiteModal(true)}>
+            <Button variant="secondary" icon="plus" onClick={() => { setSuiteModal(true); }}>
               New suite
             </Button>
             {firstSuite ? (
@@ -300,7 +300,7 @@ export function ProjectDetail() {
               <h2 className="panel__title panel__title--sm" id="project-suites-heading">
                 Suites
               </h2>
-              <Button variant="quiet" size="sm" icon="plus" onClick={() => setSuiteModal(true)}>
+              <Button variant="quiet" size="sm" icon="plus" onClick={() => { setSuiteModal(true); }}>
                 New
               </Button>
             </div>
@@ -311,7 +311,7 @@ export function ProjectDetail() {
                 title="No demo suites yet"
                 description="Group checks by boundary to start defining expected access."
                 action={
-                  <Button variant="secondary" size="sm" icon="plus" onClick={() => setSuiteModal(true)}>
+                  <Button variant="secondary" size="sm" icon="plus" onClick={() => { setSuiteModal(true); }}>
                     Create suite
                   </Button>
                 }
@@ -375,8 +375,8 @@ export function ProjectDetail() {
       <NewSuiteModal
         projectId={project.id}
         open={suiteModal}
-        onClose={() => setSuiteModal(false)}
-        onCreated={(suite) => navigate(`/app/suites/${suite.id}`)}
+        onClose={() => { setSuiteModal(false); }}
+        onCreated={(suite) => { navigate(`/app/suites/${suite.id}`); }}
       />
     </div>
   );

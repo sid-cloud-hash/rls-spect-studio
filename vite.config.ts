@@ -11,9 +11,9 @@ function contentSecurityPolicy(): Plugin {
   return {
     name: 'rls-spect-csp',
     apply: 'build',
-    async transformIndexHtml(html) {
+    async transformIndexHtml(markup) {
       const hashes = await Promise.all(
-        Array.from(html.matchAll(/<script>([\s\S]*?)<\/script>/g), async (match) => {
+        Array.from(markup.matchAll(/<script>([\s\S]*?)<\/script>/g), async (match) => {
           const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(match[1]));
           return `'sha256-${btoa(String.fromCharCode(...new Uint8Array(digest)))}'`;
         }),
@@ -29,7 +29,7 @@ function contentSecurityPolicy(): Plugin {
         "base-uri 'self'",
         "form-action 'none'",
       ].join('; ');
-      return html.replace(
+      return markup.replace(
         '<meta charset="UTF-8" />',
         `<meta charset="UTF-8" />\n    <meta http-equiv="Content-Security-Policy" content="${policy}" />`,
       );
