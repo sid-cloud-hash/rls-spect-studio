@@ -45,16 +45,17 @@ export function Reports() {
 
   const allRuns = [...state.runs].sort((a, b) => b.startedAt.localeCompare(a.startedAt));
   const completeRuns = allRuns.filter((run) => run.status === 'complete');
-  const requestedRun = state.runs.find((run) => run.id === searchParams.get('run'));
-  const initialRun =
-    completeRuns.find((run) => run.id === searchParams.get('run')) ?? completeRuns.at(0);
+  // A specific report link must never fall back to an unrelated completed run.
+  const requestedRunId = searchParams.get('run');
+  const requestedRun = state.runs.find((run) => run.id === requestedRunId);
+  const selectedRun = requestedRunId === null
+    ? completeRuns.at(0)
+    : completeRuns.find((run) => run.id === requestedRunId);
 
-  const [runId, setRunId] = useState(initialRun?.id ?? '');
   const [preparedBy, setPreparedBy] = useState(state.settings.displayName || 'Demo operator');
   const [includeReviewQueue, setIncludeReviewQueue] = useState(true);
   const [generatedAt, setGeneratedAt] = useState(() => new Date());
 
-  const selectedRun = completeRuns.find((run) => run.id === runId);
   const suite = state.suites.find((item) => item.id === selectedRun?.suiteId);
   const project = state.projects.find((item) => item.id === selectedRun?.projectId);
   const summary = selectedRun ? summarizeResults(selectedRun.results) : null;
@@ -65,6 +66,13 @@ export function Reports() {
     : [];
   const author = preparedBy.trim() || state.settings.displayName || 'Demo operator';
   const verifiedCount = state.evidence.filter((item) => item.status !== 'invalid').length;
+  const hasRuns = allRuns.length > 0;
+  const runNotFound = requestedRunId !== null && !requestedRun;
+  const canChooseAnother = runNotFound && completeRuns.length > 0;
+  const noRunsTitle = hasRuns ? 'No completed demo runs yet' : 'No demo runs to report';
+  const noRunsDescription = hasRuns
+    ? 'Let the current simulation finish, then build its report. Nothing is uploaded or certified.'
+    : 'Start a demo run from a suite, then return here to preview its simulated evidence.';
 
   if (kind === 'verified') {
     return (
@@ -168,23 +176,27 @@ export function Reports() {
       </div>
 
       {!selectedRun ? (
-        <div className="panel">
-          <EmptyState
-            icon="file"
-            title={allRuns.length === 0 ? 'No demo runs to report' : 'No completed demo runs yet'}
-            description={
-              allRuns.length === 0
-                ? 'Start a demo run from a suite, then return here to preview its simulated evidence.'
-                : 'Let the current simulation finish, then build its report. Nothing is uploaded or certified.'
-            }
-            action={
-              <Link to="/app/runs" className="btn btn--primary btn--md">
-                <Icon name="activity" size={17} />
-                <span>Go to demo runs</span>
-              </Link>
-            }
-          />
-        </div>
+        requestedRun?.status !== 'running' && (
+          <div className="panel">
+            <EmptyState
+              icon="file"
+              title={runNotFound ? 'Requested demo run not found' : noRunsTitle}
+              description={runNotFound
+                ? 'This link does not match a demo run in this workspace. No report has been opened.'
+                : noRunsDescription}
+              action={canChooseAnother ? (
+                <Link to="/app/reports" className="btn btn--primary btn--md">
+                  Choose a completed run
+                </Link>
+              ) : (
+                <Link to="/app/runs" className="btn btn--primary btn--md">
+                  <Icon name="activity" size={17} />
+                  <span>Go to demo runs</span>
+                </Link>
+              )}
+            />
+          </div>
+        )
       ) : (
         <div className="report-layout">
           <aside className="panel report-controls" aria-labelledby="report-controls-heading">
@@ -202,7 +214,9 @@ export function Reports() {
                   id="report-run"
                   value={selectedRun.id}
                   onChange={(event) => {
-                    setRunId(event.target.value);
+                    const params = new URLSearchParams(searchParams);
+                    params.set('run', event.target.value);
+                    setSearchParams(params);
                     setGeneratedAt(new Date());
                   }}
                 >
