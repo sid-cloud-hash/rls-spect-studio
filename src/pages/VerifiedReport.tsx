@@ -89,27 +89,31 @@ export function VerifiedReports({
   useDocumentTitle('Verified execution reports');
   const { state } = useDemo();
   const { pushToast } = useToast();
-  const [searchParams] = useSearchParams();
+  const [searchParams, setSearchParams] = useSearchParams();
 
   const reportable = state.evidence.filter((item) => item.status !== 'invalid');
   const invalidCount = state.evidence.length - reportable.length;
-  const requested = reportable.find((item) => item.id === searchParams.get('evidence'));
-  const [evidenceId, setEvidenceId] = useState(requested?.id ?? reportable[0]?.id ?? '');
-  const evidence = reportable.find((item) => item.id === evidenceId) ?? reportable[0];
+  const requestedId = searchParams.get('evidence');
+  const evidence =
+    requestedId === null ? reportable.at(0) : reportable.find((item) => item.id === requestedId);
+  const requestedUnavailable = requestedId !== null && !evidence;
   const [preparedBy, setPreparedBy] = useState(state.settings.displayName || 'Local operator');
   const [generatedAt, setGeneratedAt] = useState(() => new Date());
-  const [insights, setInsights] = useState<ExecutionInsight[] | 'unavailable' | null>(null);
+  const [insightResult, setInsightResult] = useState<{
+    evidence: NonNullable<typeof evidence>;
+    value: ExecutionInsight[] | 'unavailable';
+  } | null>(null);
+  const insights = insightResult?.evidence === evidence ? insightResult?.value ?? null : null;
 
   useEffect(() => {
-    let cancelled = false;
-    setInsights(null);
     if (!evidence) return;
+    let cancelled = false;
     generateInsights(evidence)
-      .then((next) => {
-        if (!cancelled) setInsights(next);
+      .then((value) => {
+        if (!cancelled) setInsightResult({ evidence, value });
       })
       .catch(() => {
-        if (!cancelled) setInsights('unavailable');
+        if (!cancelled) setInsightResult({ evidence, value: 'unavailable' });
       });
     return () => {
       cancelled = true;
@@ -191,17 +195,30 @@ export function VerifiedReports({
         <div className="panel">
           <EmptyState
             icon="file"
-            title="No reportable execution evidence"
+            title={
+              requestedUnavailable
+                ? 'Requested evidence is unavailable'
+                : 'No reportable execution evidence'
+            }
             description={
-              state.evidence.length > 0
-                ? 'Every stored record is currently invalid and cannot be turned into a verified report. Import a readable TAP or pg_prove artifact instead.'
-                : 'Import a pgTAP, pg_prove or RLSpect JSON artifact first. Generated packs are not evidence until their real output is recorded.'
+              requestedUnavailable
+                ? 'This link does not point to a reportable record in this browser. Nothing has been substituted.'
+                : state.evidence.length > 0
+                  ? 'Every stored record is currently invalid and cannot be turned into a verified report. Import a readable TAP or pg_prove artifact instead.'
+                  : 'Import a pgTAP, pg_prove or RLSpect JSON artifact first. Generated packs are not evidence until their real output is recorded.'
             }
             action={
-              <Link to="/app/evidence" className="btn btn--primary btn--md">
-                <Icon name="upload" size={17} />
-                <span>Import execution evidence</span>
-              </Link>
+              requestedUnavailable && reportable.length > 0 ? (
+                <Link to="/app/reports?type=verified" className="btn btn--primary btn--md">
+                  <Icon name="file" size={17} />
+                  <span>Choose another artifact</span>
+                </Link>
+              ) : (
+                <Link to="/app/evidence" className="btn btn--primary btn--md">
+                  <Icon name="upload" size={17} />
+                  <span>Import execution evidence</span>
+                </Link>
+              )
             }
           />
         </div>
@@ -222,7 +239,9 @@ export function VerifiedReports({
                   id="verified-evidence"
                   value={evidence.id}
                   onChange={(event) => {
-                    setEvidenceId(event.target.value);
+                    const next = new URLSearchParams(searchParams);
+                    next.set('evidence', event.target.value);
+                    setSearchParams(next);
                     setGeneratedAt(new Date());
                   }}
                 >

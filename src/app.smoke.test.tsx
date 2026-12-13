@@ -5,6 +5,7 @@ import { AppRoutes } from './App';
 import WorkspaceRoutes from './pages/WorkspaceRoutes';
 import { createInitialState } from './data/fixtures';
 import * as demoState from './lib/demoState';
+import { ingestEvidence } from './lib/evidence/engine';
 import { DemoProvider } from './state/DemoStore';
 import { ToastProvider } from './state/ToastProvider';
 
@@ -110,6 +111,49 @@ describe('route smoke rendering', () => {
       expect(links.find((link) => link.includes('Add an expected access check'))).toContain(
         `href="/app/scenarios/new?project=${projectId}"`,
       );
+    } finally {
+      load.mockRestore();
+    }
+  });
+
+  it('never substitutes another report for an explicit unavailable evidence link', async () => {
+    const state = createInitialState();
+    const first = {
+      ...(await ingestEvidence({
+        fileName: 'first-synthetic.tap',
+        pack: null,
+        project: null,
+        suite: null,
+        scenarios: [],
+        text: 'TAP version 13\n1..1\nok 1 - First synthetic check',
+      })),
+      id: 'EVD-first',
+    };
+    const selected = { ...first, id: 'EVD-selected' };
+    const invalid = { ...first, id: 'EVD-invalid', status: 'invalid' as const };
+    const load = vi.spyOn(demoState, 'loadPersistedState').mockReturnValue({
+      state: { ...state, evidence: [first, selected, invalid] },
+      recovery: null,
+    });
+
+    try {
+      for (const id of ['EVD-invalid', 'EVD-missing', '']) {
+        const html = renderRoute(`/app/reports?type=verified&evidence=${id}`);
+        expect(html).toContain('Requested evidence is unavailable');
+        expect(html).not.toContain('Download HTML');
+        expect(html).not.toContain('Print / Save PDF');
+        expect(html).not.toContain('EVD-first');
+      }
+
+      const generic = renderRoute('/app/reports?type=verified');
+      expect(generic).toContain('Download HTML');
+      expect(generic).toContain('value="EVD-first" selected=""');
+      const explicit = renderRoute('/app/reports?type=verified&evidence=EVD-selected');
+      expect(explicit).toContain('Download HTML');
+      expect(explicit).toContain('value="EVD-selected" selected=""');
+
+      expect(renderRoute('/app/evidence/EVD-invalid')).not.toContain('Open verified report');
+      expect(renderRoute('/app/evidence/EVD-selected')).toContain('Open verified report');
     } finally {
       load.mockRestore();
     }
