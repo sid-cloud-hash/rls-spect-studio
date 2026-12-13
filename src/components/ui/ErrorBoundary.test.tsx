@@ -52,7 +52,7 @@ describe('ErrorBoundary', () => {
     const realSetItem: unknown = Object.getOwnPropertyDescriptor(Storage.prototype, 'setItem')?.value;
     vi.spyOn(Storage.prototype, 'setItem').mockImplementation(function (this: Storage, key, value) {
       if (key.startsWith(`${STORAGE_KEY}:backup-`)) throw new DOMException('full', 'QuotaExceededError');
-      Reflect.apply(realSetItem as (key: string, value: string) => void, this, [key, value]);
+      Reflect.apply(realSetItem as Storage['setItem'], this, [key, value]);
     });
 
     render(
