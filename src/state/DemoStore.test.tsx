@@ -7,9 +7,11 @@ import { DemoProvider, useDemo } from './DemoStore';
 import { ToastProvider } from './ToastProvider';
 
 function Probe() {
-  const { state, createProject } = useDemo();
+  const { state, createProject, setPersistence } = useDemo();
   return (
     <>
+      <p data-testid="persistence">{state.settings.persistence ? 'on' : 'off'}</p>
+      <button type="button" onClick={() => { setPersistence(false); }}>Stop remembering</button>
       <p data-testid="projects">{state.projects.map((project) => project.name).join('|')}</p>
       <button
         type="button"
@@ -75,6 +77,43 @@ describe('DemoProvider persistence', () => {
     expect(backupKeys).toHaveLength(1);
     expect(window.localStorage.getItem(backupKeys[0])).toBe('{not json');
     expect(screen.getByRole('alert').textContent).toContain(backupKeys[0]);
+  });
+
+  it('keeps session work and avoids writes when another tab saves after this tab opts out', () => {
+    renderStore();
+    fireEvent.click(screen.getByRole('button', { name: 'Stop remembering' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Create' }));
+    const other = createInitialState();
+    other.projects[0].name = 'Other tab project';
+    const foreign = JSON.stringify(other);
+
+    for (const value of [foreign, '{not json']) {
+      window.localStorage.setItem(STORAGE_KEY, value);
+      act(() => {
+        window.dispatchEvent(new StorageEvent('storage', { key: STORAGE_KEY, newValue: value }));
+        window.dispatchEvent(new Event('pagehide'));
+      });
+      expect(screen.getByTestId('persistence').textContent).toContain('off');
+      expect(screen.getByTestId('projects').textContent).toContain('Probe project');
+      expect(screen.getByTestId('projects').textContent).not.toContain('Other tab project');
+      expect(Object.keys(window.localStorage)).toEqual([STORAGE_KEY]);
+      expect(window.localStorage.getItem(STORAGE_KEY)).toBe(value);
+    }
+  });
+
+  it('does not flush a stale pending write after accepting a readable snapshot', () => {
+    renderStore();
+    fireEvent.click(screen.getByRole('button', { name: 'Create' }));
+    const other = createInitialState();
+    other.projects[0].name = 'New snapshot';
+    const foreign = JSON.stringify(other);
+    window.localStorage.setItem(STORAGE_KEY, foreign);
+    act(() => {
+      window.dispatchEvent(new StorageEvent('storage', { key: STORAGE_KEY, newValue: foreign }));
+      window.dispatchEvent(new Event('pagehide'));
+    });
+    expect(screen.getByTestId('projects').textContent).toContain('New snapshot');
+    expect(window.localStorage.getItem(STORAGE_KEY)).toBe(foreign);
   });
 
   it('adopts state written by another tab', () => {
