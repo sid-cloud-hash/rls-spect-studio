@@ -280,8 +280,8 @@ export function Settings() {
               <span className="switch-field__copy">
                 Remember demo changes in this browser
                 <small>
-                  Stored locally only. Turn off to clear the saved copy; fixtures can always be
-                  restored with a reset.
+                  Turning this off clears the saved copy and keeps this tab’s changes in memory.
+                  Other open tabs with remembering on can still save their own changes.
                 </small>
               </span>
             </label>
