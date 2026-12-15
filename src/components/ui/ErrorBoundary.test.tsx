@@ -23,6 +23,11 @@ describe('ErrorBoundary', () => {
     window.addEventListener('error', quiet);
     const reload = vi.fn();
     vi.stubGlobal('location', { ...window.location, reload });
+    // A clock change must not prune the only backup of the just-cleared data.
+    vi.spyOn(Date, 'now').mockReturnValue(10);
+    for (const time of [10, 20, 30, 40]) {
+      window.localStorage.setItem(`${STORAGE_KEY}:backup-${time}`, `old-${time}`);
+    }
     window.localStorage.setItem(STORAGE_KEY, '{"saved":true}');
 
     render(
@@ -35,16 +40,18 @@ describe('ErrorBoundary', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Reset local data' }));
     expect(window.localStorage.getItem(STORAGE_KEY)).toBeNull();
     const backups = Object.keys(window.localStorage).filter((key) => key.startsWith(`${STORAGE_KEY}:backup-`));
-    expect(backups.map((key) => window.localStorage.getItem(key))).toEqual(['{"saved":true}']);
+    expect(backups.sort()).toEqual([11, 30, 40].map(time => `${STORAGE_KEY}:backup-${time}`));
+    expect(window.localStorage.getItem(`${STORAGE_KEY}:backup-11`)).toBe('{"saved":true}');
     expect(reload).toHaveBeenCalledOnce();
     window.removeEventListener('error', quiet);
   });
 
-  it('still resets when the backup cannot be written, and keeps at most three backups', () => {
+  it('keeps saved data and older backups when a new backup cannot be written', () => {
     vi.spyOn(console, 'error').mockImplementation(() => undefined);
     const quiet = (event: ErrorEvent) => { event.preventDefault(); };
     window.addEventListener('error', quiet);
-    vi.stubGlobal('location', { ...window.location, reload: vi.fn() });
+    const reload = vi.fn();
+    vi.stubGlobal('location', { ...window.location, reload });
     for (const time of [1, 2, 3, 4]) {
       window.localStorage.setItem(`${STORAGE_KEY}:backup-${time}`, `old-${time}`);
     }
@@ -62,11 +69,33 @@ describe('ErrorBoundary', () => {
     );
     fireEvent.click(screen.getByRole('button', { name: 'Reset local data' }));
 
-    expect(window.localStorage.getItem(STORAGE_KEY)).toBeNull();
+    expect(window.localStorage.getItem(STORAGE_KEY)).toBe('{"saved":true}');
+    expect(reload).not.toHaveBeenCalled();
+    expect(screen.getByRole('alert').textContent).toContain('Could not back up your saved work');
     const backups = Object.keys(window.localStorage)
-      .filter((key) => key.startsWith(`${STORAGE_KEY}:backup-`))
-      .sort();
-    expect(backups).toEqual([`${STORAGE_KEY}:backup-3`, `${STORAGE_KEY}:backup-4`]);
+      .filter((key) => key.startsWith(`${STORAGE_KEY}:backup-`)).sort();
+    expect(backups).toEqual([1, 2, 3, 4].map(time => `${STORAGE_KEY}:backup-${time}`));
+    window.removeEventListener('error', quiet);
+  });
+
+  it('does not reload when the backed-up data cannot be cleared', () => {
+    vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const quiet = (event: ErrorEvent) => { event.preventDefault(); };
+    window.addEventListener('error', quiet);
+    const reload = vi.fn();
+    vi.stubGlobal('location', { ...window.location, reload });
+    window.localStorage.setItem(STORAGE_KEY, '{"saved":true}');
+    vi.spyOn(Storage.prototype, 'removeItem').mockImplementation(() => {
+      throw new DOMException('blocked', 'SecurityError');
+    });
+
+    render(<ErrorBoundary><Boom /></ErrorBoundary>);
+    fireEvent.click(screen.getByRole('button', { name: 'Reset local data' }));
+    expect(window.localStorage.getItem(STORAGE_KEY)).toBe('{"saved":true}');
+    const backups = Object.keys(window.localStorage).filter((key) => key.startsWith(`${STORAGE_KEY}:backup-`));
+    expect(backups.map((key) => window.localStorage.getItem(key))).toEqual(['{"saved":true}']);
+    expect(reload).not.toHaveBeenCalled();
+    expect(screen.getByRole('alert').textContent).toContain('Could not clear your saved work');
     window.removeEventListener('error', quiet);
   });
 
