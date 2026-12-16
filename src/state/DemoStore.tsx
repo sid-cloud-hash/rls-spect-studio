@@ -150,7 +150,7 @@ export function DemoProvider({ children }: { children: ReactNode }) {
       const raw = event.newValue;
       let next: DemoState | null = null;
       try {
-        next = normalizeState(JSON.parse(raw));
+        next = normalizeState(JSON.parse(raw), { recoverInterruptedRuns: false });
       } catch {
         /* unparseable — handled below */
       }

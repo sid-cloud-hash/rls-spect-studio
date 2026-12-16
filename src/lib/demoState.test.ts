@@ -699,7 +699,17 @@ describe('persisted state validation and migration', () => {
       identityKinds: { [target.identityId]: 'authenticated' },
     });
 
-    const normalized = normalizeState({ ...base, runs: [prepared.run, ...base.runs] });
+    const snapshot = { ...base, runs: [prepared.run, ...base.runs] };
+    const live = normalizeState(snapshot, { recoverInterruptedRuns: false });
+    const liveScenario = live?.scenarios.find((item) => item.id === target.id);
+    const before = normalizeState(base)?.scenarios.find((item) => item.id === target.id);
+
+    expect(live?.runs.find((item) => item.id === 'RUN-0050')?.status).toBe('running');
+    expect(liveScenario?.observation).toEqual(before?.observation);
+    expect(liveScenario?.actual).toBe(before?.actual);
+    expect(liveScenario?.evidence).toBe(before?.evidence);
+
+    const normalized = normalizeState(snapshot);
     const recovered = normalized?.runs.find((item) => item.id === 'RUN-0050');
     const recoveredScenario = normalized?.scenarios.find((item) => item.id === target.id);
 
