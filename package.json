@@ -22,7 +22,7 @@
     "test:e2e": "playwright test"
   },
   "dependencies": {
-    "@fontsource-variable/fraunces": "^5.3.1",
+    "@fontsource-variable/fraunces": "^5.3.2",
     "@fontsource/ibm-plex-mono": "^5.3.2",
     "@fontsource/ibm-plex-sans": "^5.3.1",
     "react": "^18.3.1",
@@ -32,8 +32,8 @@
   "devDependencies": {
     "@axe-core/playwright": "^4.14.1",
     "@eslint/js": "^9.39.5",
-    "@playwright/test": "1.63.0",
-    "@rollup/wasm-node": "^4.68.4",
+    "@playwright/test": "1.66.0",
+    "@rollup/wasm-node": "^4.70.2",
     "@testing-library/dom": "^10.4.2",
     "@testing-library/react": "^16.3.3",
     "@types/node": "^22.20.7",
@@ -44,8 +44,8 @@
     "eslint": "^9.39.5",
     "eslint-plugin-jsx-a11y": "^6.10.2",
     "eslint-plugin-react-hooks": "^7.1.1",
-    "jsdom": "^31.0.1",
-    "playwright-core": "1.63.0",
+    "jsdom": "^31.2.0",
+    "playwright-core": "1.66.0",
     "rollup": "npm:@rollup/wasm-node@4.68.4",
     "typescript": "^5.7.3",
     "typescript-eslint": "^8.75.0",
