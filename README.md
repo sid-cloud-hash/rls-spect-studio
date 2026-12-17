@@ -114,6 +114,25 @@ and every release has the built app as a zip that any static file server can hos
 
 `npm ci` is the supported install path; the lockfile is committed and CI verifies it.
 
+### Standalone Windows x64 candidate
+
+When you have a candidate, extract it and double-click **RLSpect-Studio-x64.exe**.
+It opens your browser at `http://127.0.0.1:41731`. If the browser does not open,
+use that exact address. Keep the launcher window open while using RLSpect and
+close it to stop. No Node.js, Go, Supabase, cloud account, or internet connection
+is required to run the built candidate. Respect Windows trust warnings; this
+candidate is unsigned. If the port is busy, the launcher stops rather than
+opening some other program's page. Use the same browser profile and exact
+address to reopen saved demo data. Data from the hosted demo, Vite preview,
+or another browser profile is not copied into this edition.
+
+To build the candidate, install Go (1.24 or later) alongside the usual repo
+build tools, run `npm ci`, `npm run build` with the default Vite base, then run
+`node scripts/package-standalone.mjs`. The script tests the local HTTP handler and
+produces `dist-standalone/RLSpect-Studio-x64.exe` without publishing it. Include
+the project and bundled dependency license notices with a distributed ZIP.
+A cross-compiled binary is not an installed-Windows verification.
+
 ### Windows rollup workaround
 
 On hosts where Windows Application Control blocks Rollup's native binary, this project
