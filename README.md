@@ -131,7 +131,10 @@ build tools, run `npm ci`, `npm run build` with the default Vite base, then run
 `node scripts/package-standalone.mjs`. The script tests the local HTTP handler and
 produces `dist-standalone/RLSpect-Studio-x64.exe` without publishing it. Include
 the project and bundled dependency license notices with a distributed ZIP.
-A cross-compiled binary is not an installed-Windows verification.
+The Windows CI job builds a fresh executable, launches its loopback server,
+checks that it serves the bundled app and a deep link, then records the tested
+executable's SHA-256. This does not verify a different binary with a different
+checksum, the double-click browser handoff, or a clean-machine browser journey.
 
 ### Windows rollup workaround
 
