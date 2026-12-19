@@ -1,6 +1,7 @@
 package main
 
 import (
+	"mime"
 	"net/http/httptest"
 	"strings"
 	"testing"
@@ -8,6 +9,17 @@ import (
 )
 
 func TestStaticHandler(t *testing.T) {
+	// Exercise the same MIME mapping observed on the Windows runner, even on Linux.
+	original := mime.TypeByExtension(".js")
+	if err := mime.AddExtensionType(".js", "application/javascript"); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := mime.AddExtensionType(".js", original); err != nil {
+			t.Error(err)
+		}
+	})
+
 	web := fstest.MapFS{
 		"index.html":    {Data: []byte("<!DOCTYPE html><title>RLSpect</title>")},
 		"assets/app.js": {Data: []byte("export {};")},
@@ -38,6 +50,9 @@ func TestStaticHandler(t *testing.T) {
 			}
 			if tc.method == "HEAD" && rec.Body.Len() != 0 {
 				t.Fatal("HEAD returned a response body")
+			}
+			if tc.code == 200 && rec.Header().Get("X-Content-Type-Options") != "nosniff" {
+				t.Fatal("successful asset response must retain nosniff")
 			}
 			if tc.mime != "" && !strings.HasPrefix(rec.Header().Get("Content-Type"), tc.mime) {
 				t.Fatalf("unexpected content type: %q", rec.Header().Get("Content-Type"))

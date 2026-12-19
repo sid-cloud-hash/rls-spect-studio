@@ -50,6 +50,11 @@ func handler(web fs.FS) http.Handler {
 		}
 		w.Header().Set("Cache-Control", "no-store")
 		w.Header().Set("X-Content-Type-Options", "nosniff")
+		// Use the same JavaScript media type on all platforms; Windows MIME
+		// lookup otherwise depends on the local registry.
+		if strings.EqualFold(path.Ext(name), ".js") {
+			w.Header().Set("Content-Type", "text/javascript; charset=utf-8")
+		}
 		http.ServeContent(w, r, name, time.Time{}, bytes.NewReader(data))
 	})
 }

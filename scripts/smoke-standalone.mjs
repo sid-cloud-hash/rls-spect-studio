@@ -36,7 +36,7 @@ try {
   assert.ok(entry, 'Embedded HTML must reference an embedded JS entry');
   const javascript = await get(entry);
   assert.equal(javascript.status, 200);
-  assert.match(javascript.headers.get('content-type') ?? '', /javascript/);
+  assert.match(javascript.headers.get('content-type') ?? '', /^text\/javascript(?:;|$)/);
   assert.ok((await javascript.arrayBuffer()).byteLength > 0);
   const deepLink = await get('/app/reports');
   assert.equal(deepLink.status, 200);
