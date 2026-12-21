@@ -935,6 +935,7 @@ export const MAX_BACKUPS = 3;
 export function pruneBackups(
   storage?: Pick<Storage, 'length' | 'key' | 'removeItem'>,
   keep: number = MAX_BACKUPS,
+  preserveKey?: string,
 ): void {
   try {
     storage ??= typeof window === 'undefined' ? undefined : window.localStorage;
@@ -947,7 +948,11 @@ export function pruneBackups(
       const time = Number(key.slice(prefix.length));
       backups.push({ key, time: Number.isFinite(time) ? time : 0 });
     }
-    backups.sort((a, b) => b.time - a.time);
+    backups.sort((a, b) => {
+      if (a.key === preserveKey) return -1;
+      if (b.key === preserveKey) return 1;
+      return b.time - a.time;
+    });
     for (const { key } of backups.slice(keep)) storage.removeItem(key);
   } catch {
     /* storage unavailable — nothing to prune */
