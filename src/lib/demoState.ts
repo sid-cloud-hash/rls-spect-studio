@@ -839,7 +839,10 @@ function highestRunNumber(runs: Run[]): number {
  * entities are dropped, valid user-created projects, suites, scenarios and
  * runs are preserved, and completed run results are never rewritten.
  */
-export function normalizeState(value: unknown): DemoState | null {
+export function normalizeState(
+  value: unknown,
+  { recoverInterruptedRuns = true }: { recoverInterruptedRuns?: boolean } = {},
+): DemoState | null {
   if (!isRecord(value)) return null;
   const version = isRecord(value) && typeof value.schemaVersion === 'number' ? value.schemaVersion : 1;
   if (version > CURRENT_STATE_VERSION) return null;
@@ -873,8 +876,9 @@ export function normalizeState(value: unknown): DemoState | null {
     .filter((run): run is Run => run !== null);
 
   // Recover runs that were interrupted by a reload: complete the snapshot and
-  // copy its observation onto the live scenario. Completed runs are untouched.
-  const recovered = runs.filter((run) => run.status === 'running');
+  // copy its observation onto the live scenario. A live storage update is
+  // different: the originating tab is still responsible for completion.
+  const recovered = recoverInterruptedRuns ? runs.filter((run) => run.status === 'running') : [];
   for (const run of recovered) {
     run.status = 'complete';
   }
@@ -931,6 +935,7 @@ export const MAX_BACKUPS = 3;
 export function pruneBackups(
   storage?: Pick<Storage, 'length' | 'key' | 'removeItem'>,
   keep: number = MAX_BACKUPS,
+  preserveKey?: string,
 ): void {
   try {
     storage ??= typeof window === 'undefined' ? undefined : window.localStorage;
@@ -943,7 +948,11 @@ export function pruneBackups(
       const time = Number(key.slice(prefix.length));
       backups.push({ key, time: Number.isFinite(time) ? time : 0 });
     }
-    backups.sort((a, b) => b.time - a.time);
+    backups.sort((a, b) => {
+      if (a.key === preserveKey) return -1;
+      if (b.key === preserveKey) return 1;
+      return b.time - a.time;
+    });
     for (const { key } of backups.slice(keep)) storage.removeItem(key);
   } catch {
     /* storage unavailable — nothing to prune */

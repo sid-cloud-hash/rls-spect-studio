@@ -1,5 +1,5 @@
 import { Component, type ErrorInfo, type ReactNode } from 'react';
-import { MAX_BACKUPS, STORAGE_KEY, pruneBackups } from '../../lib/demoState';
+import { STORAGE_KEY, pruneBackups } from '../../lib/demoState';
 import { Button } from './Button';
 
 function reloadPage(): void {
@@ -7,8 +7,14 @@ function reloadPage(): void {
 }
 
 /** Root boundary: a render error shows a readable message instead of a blank page. */
-export class ErrorBoundary extends Component<{ children: ReactNode }, { error: Error | null }> {
-  override state: { error: Error | null } = { error: null };
+export class ErrorBoundary extends Component<
+  { children: ReactNode },
+  { error: Error | null; resetError: string | null }
+> {
+  override state: { error: Error | null; resetError: string | null } = {
+    error: null,
+    resetError: null,
+  };
 
   static getDerivedStateFromError(error: Error) {
     return { error };
@@ -19,26 +25,47 @@ export class ErrorBoundary extends Component<{ children: ReactNode }, { error: E
   }
 
   resetLocalData = () => {
+    let storage: Storage;
+    let raw: string | null;
     try {
-      const storage = window.localStorage;
-      const raw = storage.getItem(STORAGE_KEY);
-      // Make room first, so the new backup is the one that survives.
-      pruneBackups(storage, MAX_BACKUPS - 1);
-      try {
-        // Keep a copy so a reset never destroys the only version of the data.
-        if (raw) storage.setItem(`${STORAGE_KEY}:backup-${Date.now()}`, raw);
-      } catch {
-        /* storage full — the reset still has to happen, or the error comes straight back */
-      }
-      storage.removeItem(STORAGE_KEY);
+      storage = window.localStorage;
+      raw = storage.getItem(STORAGE_KEY);
     } catch {
-      /* storage unavailable — reloading is still the best next step */
+      this.setState({ resetError: 'Could not read saved work. Reset did not run.' });
+      return;
     }
-    window.location.reload();
+
+    let backupKey: string | undefined;
+    if (raw !== null) {
+      try {
+        let timestamp = Date.now();
+        do {
+          backupKey = `${STORAGE_KEY}:backup-${timestamp++}`;
+        } while (storage.getItem(backupKey) !== null);
+        storage.setItem(backupKey, raw);
+      } catch {
+        this.setState({
+          resetError: 'Could not back up your saved work. Nothing was cleared.',
+        });
+        return;
+      }
+
+      try {
+        storage.removeItem(STORAGE_KEY);
+      } catch {
+        this.setState({
+          resetError: 'Could not clear your saved work. The backup is still in this browser.',
+        });
+        return;
+      }
+      pruneBackups(storage, undefined, backupKey);
+    }
+
+    reloadPage();
   };
 
   override render() {
-    const { error } = this.state;
+    const { error, resetError } = this.state;
     if (!error) return this.props.children;
     return (
       <div className="not-found" role="alert">
@@ -47,10 +74,11 @@ export class ErrorBoundary extends Component<{ children: ReactNode }, { error: E
           <h1>This view could not be displayed.</h1>
           <p>
             The workbench hit an unexpected error. Reloading often helps. If it keeps happening,
-            saved local data may be damaged: resetting keeps a backup copy in this browser's local
-            storage when there is room for one, and reloads the demo fixtures.
+            saved local data may be damaged. Reset makes a browser backup before clearing saved
+            data and reloading the demo fixtures.
           </p>
           <pre className="mono small">{error.message || String(error)}</pre>
+          {resetError ? <p className="callout callout--review" role="status">{resetError}</p> : null}
           <div className="not-found__actions">
             <Button onClick={reloadPage}>
               Reload

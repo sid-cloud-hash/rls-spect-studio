@@ -126,6 +126,9 @@ export function DemoProvider({ children }: { children: ReactNode }) {
   const recoveryNotified = useRef(false);
   const storageErrorShown = useRef(false);
   const fromOtherTab = useRef<DemoState | null>(null);
+  // Keep session intent synchronous with the toggle, even before React rerenders.
+  const remembering = useRef(boot.state.settings.persistence);
+  const pendingSave = useRef<DemoState | null>(null);
 
   useEffect(() => {
     if (!boot.recovery || recoveryNotified.current) return;
@@ -141,19 +144,23 @@ export function DemoProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     const onStorage = (event: StorageEvent) => {
       // A null value is a reset in another tab; its follow-up write carries the fresh state.
-      if (event.key !== STORAGE_KEY || event.newValue === null) return;
+      if (!remembering.current || event.key !== STORAGE_KEY || event.newValue === null) return;
+      // A newer foreign snapshot supersedes any queued write, even on immediate page hide.
+      pendingSave.current = null;
       const raw = event.newValue;
       let next: DemoState | null = null;
       try {
-        next = normalizeState(JSON.parse(raw));
+        next = normalizeState(JSON.parse(raw), { recoverInterruptedRuns: false });
       } catch {
         /* unparseable — handled below */
       }
       if (next) {
         // The key now holds readable data, so this tab may save over it again.
         writesBlocked.current = false;
-        fromOtherTab.current = next;
-        setState(next);
+        // An incoming snapshot cannot change this tab's remembering choice.
+        const synced = { ...next, settings: { ...next.settings, persistence: true } };
+        fromOtherTab.current = synced;
+        setState(synced);
         return;
       }
       if (writesBlocked.current) return;
@@ -204,13 +211,10 @@ export function DemoProvider({ children }: { children: ReactNode }) {
     return () => { media.removeEventListener('change', apply); };
   }, [state.settings.theme, state.settings.motion, state.settings.density]);
 
-  // The latest state still waiting for its debounced write, so it can be flushed on page hide.
-  const pendingSave = useRef<DemoState | null>(null);
-
   const flushSave = useCallback(() => {
     const pending = pendingSave.current;
     pendingSave.current = null;
-    if (!pending || writesBlocked.current) return;
+    if (!pending || !remembering.current || writesBlocked.current) return;
     const status = saveDemoStorage(pending);
     setLastWrite({ state: pending, status });
     if (status === 'saved') {
@@ -244,7 +248,7 @@ export function DemoProvider({ children }: { children: ReactNode }) {
     pendingSave.current = null;
     // State loaded from another tab is already stored; writing it back would ping-pong.
     if (writesBlocked.current || state === fromOtherTab.current) return;
-    if (!state.settings.persistence) return;
+    if (!remembering.current || !state.settings.persistence) return;
 
     pendingSave.current = state;
     const timer = window.setTimeout(flushSave, 180);
@@ -291,6 +295,7 @@ export function DemoProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const setPersistence = useCallback((enabled: boolean) => {
+    remembering.current = enabled;
     // Drop a queued write even before React runs the previous effect's cleanup.
     pendingSave.current = null;
     if (!enabled) setClearStatus('clearing');
