@@ -33,6 +33,11 @@ jobs:
       - name: Install from lockfile
         run: npm ci
 
+      - name: Check the GitHub Action bundle is up to date
+        run: |
+          npm run build:action
+          git diff --exit-code -- action/dist || { echo "::error::Run npm run build:action and commit action/dist."; exit 1; }
+
       - name: Lint
         run: npm run lint
 
@@ -179,3 +184,42 @@ jobs:
           $exe = Get-Item -LiteralPath dist-standalone/RLSpect-Studio-x64.exe
           $hash = (Get-FileHash -LiteralPath $exe.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
           "$hash  $($exe.Name)" | Tee-Object -FilePath $env:GITHUB_STEP_SUMMARY -Append
+
+  action:
+    name: GitHub Action on the Notely sample
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Run the check without failing
+        id: report
+        uses: ./
+        with:
+          migrations: examples/vulnerable-demo/migrations
+          fail-on: none
+
+      - name: Check the counts
+        env:
+          HIGH: ${{ steps.report.outputs.high }}
+          MEDIUM: ${{ steps.report.outputs.medium }}
+          LOW: ${{ steps.report.outputs.low }}
+        run: |
+          echo "high=$HIGH medium=$MEDIUM low=$LOW"
+          test "$HIGH" = 5 && test "$MEDIUM" = 1 && test "$LOW" = 3
+
+      - name: Run the check with the default threshold
+        id: gate
+        continue-on-error: true
+        uses: ./
+        with:
+          migrations: examples/vulnerable-demo/migrations
+
+      - name: Require the default threshold to fail on the sample
+        if: steps.gate.outcome != 'failure'
+        run: |
+          echo "::error::Expected the check to fail on the sample's high findings."
+          exit 1

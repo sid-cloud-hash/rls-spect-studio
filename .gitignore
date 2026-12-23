@@ -17,3 +17,6 @@ blob-report/
 *.tsbuildinfo
 
 /dist-standalone/
+
+# Committed GitHub Action bundle (npm run build:action).
+!/action/dist/

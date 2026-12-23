@@ -1,0 +1,27 @@
+name: RLSpect RLS check
+description: Flags Supabase Row Level Security mistakes in migration files on every pull request, without connecting to a database.
+author: sid-cloud-hash
+branding:
+  icon: shield
+  color: green
+inputs:
+  migrations:
+    description: Folder with your .sql migration files, relative to the repository root.
+    required: false
+    default: supabase/migrations
+  fail-on:
+    description: 'Lowest severity that fails the check: high, medium, low or none.'
+    required: false
+    default: high
+outputs:
+  high:
+    description: Number of high findings.
+  medium:
+    description: Number of medium findings.
+  low:
+    description: Number of low findings.
+  total:
+    description: Number of findings.
+runs:
+  using: node24
+  main: action/dist/index.mjs

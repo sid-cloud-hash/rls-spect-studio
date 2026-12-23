@@ -56,6 +56,33 @@ policy is not reported when a restrictive policy with an owner check narrows it.
 A finding is a reason to review a policy, not proof that data was exposed. Policies changed in the
 Supabase dashboard, grants and functions are not visible to a static read. That is why the next step is the pgTAP pack, which tests real behaviour on a local stack.
 
+## Check every pull request
+
+The same static review runs as a GitHub Action. It reads the `.sql` files in your migrations
+folder, marks each finding on the file and line in the pull request, writes a summary table, and
+fails the check when a finding is at or above `fail-on`. It never connects to a database.
+
+```yaml
+# .github/workflows/rlspect.yml
+name: RLS check
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  rlspect:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: sid-cloud-hash/rls-spect-studio@main # pin to a release tag or commit SHA
+        with:
+          migrations: supabase/migrations # default
+          fail-on: high # high, medium, low or none
+```
+
+Outputs: `high`, `medium`, `low` and `total` counts. The import limits apply (20 files, 512 KB each,
+2 MB in all); with more files, point `migrations` at a folder that holds the ones to check. To run
+it locally: `node action/dist/index.mjs supabase/migrations`.
+
 ## How it works
 
 ```mermaid

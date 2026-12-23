@@ -15,6 +15,7 @@ only against a disposable local Supabase stack.
 | `src/lib/engine.ts`, `classify.ts` | Seeded deterministic demo simulation and outcome classification |
 | `src/lib/insights.ts` | Deterministic advisory observations |
 | `src/lib/staticFindings.ts`, `clientReport.ts`, `sampleReport.ts` | Static RLS rules RLS-001..007 and the client report; sample in `docs/sample-report/` from `examples/vulnerable-demo/` (`npm run report:sample`, drift-tested) |
+| `src/lib/ciCheck.ts`, `scripts/rlspect-action.mts`, `action.yml` | GitHub Action: same static rules as annotations, job summary and a pass/fail gate; bundle in `action/dist` (`npm run build:action`, drift-checked in CI) |
 | `src/lib/pgtap.ts` | pgTAP pack + README generator (pure, deterministic, hashed) |
 | `src/lib/evidence/` | TAP / pg_prove / JSON evidence parsing, matching, run classification |
 | `src/lib/report.ts`, `verifiedReport.ts` | Demo report and verified-evidence report/export (HTML-escaped) |

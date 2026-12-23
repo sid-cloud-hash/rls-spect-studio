@@ -3,7 +3,7 @@
   "private": true,
   "version": "1.1.0",
   "type": "module",
-  "description": "RLSpect Studio \u2014 a local-first RLS regression test workbench demo.",
+  "description": "RLSpect Studio — a local-first RLS regression test workbench demo.",
   "license": "MIT",
   "engines": {
     "node": ">=22"
@@ -19,7 +19,8 @@
     "report:sample": "vite-node scripts/generate-sample-report.mts",
     "lint": "eslint .",
     "test:coverage": "vitest run --coverage",
-    "test:e2e": "playwright test"
+    "test:e2e": "playwright test",
+    "build:action": "esbuild scripts/rlspect-action.mts --bundle --platform=node --format=esm --target=node22 --legal-comments=none --outfile=action/dist/index.mjs"
   },
   "dependencies": {
     "@fontsource-variable/fraunces": "^5.3.1",
@@ -41,6 +42,7 @@
     "@types/react-dom": "^18.3.5",
     "@vitejs/plugin-react": "^5.2.0",
     "@vitest/coverage-v8": "^5.1.2",
+    "esbuild": "0.28.2",
     "eslint": "^9.39.5",
     "eslint-plugin-jsx-a11y": "^6.10.2",
     "eslint-plugin-react-hooks": "^7.1.1",
