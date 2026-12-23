@@ -1980,8 +1980,12 @@ function runCiCheck(files, options) {
 }
 
 // scripts/rlspect-action.mts
-var directory = process.argv[2] ?? (process.env["INPUT_MIGRATIONS"] || "supabase/migrations");
-var failOnInput = process.env["INPUT_FAIL-ON"] || "high";
+function input(name, fallback) {
+  const value = process.env[`INPUT_${name}`]?.trim();
+  return value === void 0 || value === "" ? fallback : value;
+}
+var directory = process.argv[2] ?? input("MIGRATIONS", "supabase/migrations");
+var failOnInput = input("FAIL-ON", "high");
 var failOn = parseFailOn(failOnInput);
 function finish(summary, outputs, failed) {
   const summaryFile = process.env["GITHUB_STEP_SUMMARY"];

@@ -5,8 +5,14 @@ import { appendFileSync, readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { errorCommand, parseFailOn, runCiCheck } from '../src/lib/ciCheck';
 
-const directory = process.argv[2] ?? (process.env['INPUT_MIGRATIONS'] || 'supabase/migrations');
-const failOnInput = process.env['INPUT_FAIL-ON'] || 'high';
+/** An action input; GitHub passes an unset input as an empty string. */
+function input(name: string, fallback: string): string {
+  const value = process.env[`INPUT_${name}`]?.trim();
+  return value === undefined || value === '' ? fallback : value;
+}
+
+const directory = process.argv[2] ?? input('MIGRATIONS', 'supabase/migrations');
+const failOnInput = input('FAIL-ON', 'high');
 const failOn = parseFailOn(failOnInput);
 
 function finish(summary: string, outputs: Record<string, string>, failed: boolean): void {
