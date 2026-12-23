@@ -6,6 +6,13 @@ All notable changes to this project are documented in this file. The format is b
 
 ## [Unreleased]
 
+### Added
+
+- GitHub Action (`action.yml`): runs the static review on a migrations folder in CI, annotates each
+  finding on its file and line, writes a job summary, and fails at a chosen severity (`fail-on`).
+  The bundle in `action/dist` is built by `npm run build:action`; CI fails if it is out of date and
+  runs the action on the Notely sample.
+
 ## [1.1.0] - 2026-12-23
 
 ### Added
